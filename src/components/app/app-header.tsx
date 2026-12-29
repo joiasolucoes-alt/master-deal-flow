@@ -11,7 +11,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useAppContext } from "@/features/app/app-context";
 import { formatDateTime } from "@/lib/format";
 import { ThemeToggle } from "@/components/app/theme-toggle";
@@ -209,20 +208,13 @@ export function AppHeader() {
   }
 
   return (
-    <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur-xl">
-      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2 px-4 py-3 md:grid-cols-[auto_minmax(280px,680px)_auto] md:gap-3 md:px-6 lg:px-8">
-        <div className="flex items-center gap-2">
-          <SidebarTrigger
-            className="h-10 w-10 border border-border md:hidden"
-            aria-label="Abrir menu"
-          />
-        </div>
-
-        <label className="relative block min-w-0">
+    <header className="material sticky top-0 z-30">
+      <div className="flex items-center justify-between gap-2.5 px-4 py-3 md:px-6 lg:px-8">
+        <label className="relative block min-w-0 flex-1 md:max-w-[420px]">
           <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             aria-label="Busca global"
-            placeholder="Buscar negociações, clientes, pedidos..."
+            placeholder="Buscar cliente, pedido ou simulação"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
@@ -231,13 +223,13 @@ export function AppHeader() {
                 selectSearchResult(searchResults[0]);
               }
             }}
-            className="h-10 rounded-md border-border bg-card pl-10 pr-20 shadow-none"
+            className="h-10 rounded-full border-transparent text-ellipsis bg-secondary pl-10 pr-4 sm:pr-16"
           />
           <span className="pointer-events-none absolute right-4 top-1/2 hidden -translate-y-1/2 text-xs text-muted-foreground sm:inline">
             Ctrl K
           </span>
           {trimmedQuery.length >= 2 ? (
-            <div className="absolute left-0 right-0 top-[calc(100%+0.5rem)] z-50 overflow-hidden rounded-2xl border border-border bg-popover p-2 text-popover-foreground shadow-card">
+            <div className="absolute left-0 right-0 top-[calc(100%+0.5rem)] z-50 overflow-hidden rounded-2xl border border-border bg-popover p-2 text-popover-foreground shadow-elevated">
               {searchResults.length ? (
                 searchResults.map((result) => (
                   <button
@@ -268,18 +260,18 @@ export function AppHeader() {
           ) : null}
         </label>
 
-        <div className="col-span-2 grid grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-2 md:col-span-1 md:flex">
+        <div className="flex shrink-0 items-center gap-2">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
                 variant="outline"
                 size="icon"
                 aria-label="Notificações"
-                className="relative h-10 w-10 bg-card shadow-none"
+                className="relative h-10 w-10"
               >
                 <Bell className="h-5 w-5" />
                 {unread ? (
-                  <span className="absolute right-2 top-2 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[11px] font-semibold text-primary-foreground">
+                  <span className="absolute -right-1 -top-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[11px] font-semibold text-primary-foreground">
                     {unread}
                   </span>
                 ) : null}
@@ -340,14 +332,15 @@ export function AppHeader() {
                   (nome + perfil) estourava a altura fixa de 40px e desalinhava o texto. */}
               <Button
                 variant="outline"
-                className="grid h-10 min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 bg-card px-2.5 py-0 shadow-none"
+                aria-label={`Conta de ${user?.name ?? "visitante"}`}
+                className="flex h-10 min-w-0 items-center gap-2 px-1.5 py-0 md:pr-3"
               >
                 <UserAvatar
                   name={user?.name ?? "Usuário"}
                   initials={user?.initials ?? "MF"}
                   className="h-7 w-7"
                 />
-                <span className="min-w-0 text-left">
+                <span className="hidden min-w-0 text-left md:block">
                   <span className="block truncate text-sm font-semibold leading-tight text-foreground">
                     {user?.name ?? "Visitante"}
                   </span>
@@ -355,7 +348,7 @@ export function AppHeader() {
                     {user?.role ?? "Sem perfil"}
                   </span>
                 </span>
-                <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                <ChevronDown className="hidden h-4 w-4 text-muted-foreground md:block" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56 rounded-2xl p-2">

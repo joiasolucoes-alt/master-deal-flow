@@ -130,6 +130,17 @@ export function getFreightSituationLabel(freight: FreightRecord, order: Order | 
   return getFreightReleaseStatusLabel(order);
 }
 
+export const FREIGHT_STEPS = ["Liberado", "Contratado", "Em rota", "Entregue"] as const;
+
+/** Quantas das quatro etapas o frete já cumpriu, para a barra de andamento. */
+export function getFreightStepsDone(status: FreightStatus, released: boolean) {
+  if (status === "cancelled") return 0;
+  if (status === "delivered") return 4;
+  if (status === "quoted") return released ? 1 : 0;
+  if (status === "hired" || status === "loading") return 2;
+  return 3;
+}
+
 export function updateOrderFromFreight(order: Order, freight: FreightRecord): Order {
   const deliveryProgress = Math.max(
     order.deliveryProgress,

@@ -1,6 +1,6 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { ArrowDownRight, ArrowUpRight, type LucideIcon } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
 /**
@@ -59,6 +59,27 @@ function Sparkline({ data, positive }: { data: number[]; positive: boolean }) {
   );
 }
 
+/** Reúne os indicadores da página num cartão só, em vez de uma caixa para cada. */
+export function StatGroup({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <Card
+      className={cn(
+        "grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-x-5 gap-y-6 px-5 py-5 sm:px-6",
+        className,
+      )}
+    >
+      {children}
+    </Card>
+  );
+}
+
+const toneIcon = {
+  success: "text-muted-foreground",
+  warning: "text-warning",
+  danger: "text-danger",
+  info: "text-muted-foreground",
+} as const;
+
 export function StatCard({
   label,
   value,
@@ -72,60 +93,49 @@ export function StatCard({
   value: string;
   delta?: string;
   icon: LucideIcon;
-  tone?: "success" | "warning" | "danger" | "info";
+  tone?: keyof typeof toneIcon;
   /** Série numérica opcional para renderizar um sparkline sob o valor. */
   trend?: number[];
   /** Direção da série (controla a cor do sparkline). Default: infere do delta. */
   trendPositive?: boolean;
 }) {
-  const toneMap = {
-    success: "bg-success-soft text-success",
-    warning: "bg-warning-soft text-warning",
-    danger: "bg-danger-soft text-danger",
-    info: "bg-info-soft text-info",
-  } satisfies Record<string, string>;
   const positive = !delta?.trim().startsWith("-");
-  const sparkPositive = trendPositive ?? positive;
+  // Zero vencido não é problema: o vermelho fica só para quando há valor.
+  const hasValue = /[1-9]/.test(value);
+  const alert = tone === "danger" && hasValue;
 
   return (
-    <Card className="hover-lift animate-page border-border/90">
-      <CardContent className="p-5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 space-y-2">
-            <p className="text-sm text-muted-foreground">{label}</p>
-            <p
-              data-metric
-              className="truncate text-3xl font-bold tracking-[-0.035em] text-foreground"
-            >
-              {value}
-            </p>
-            {delta ? (
-              <p
-                className={cn(
-                  "inline-flex items-center gap-1 text-sm font-medium",
-                  positive ? "text-success" : "text-danger",
-                )}
-              >
-                {positive ? (
-                  <ArrowUpRight className="h-4 w-4" />
-                ) : (
-                  <ArrowDownRight className="h-4 w-4" />
-                )}
-                {delta}
-              </p>
-            ) : null}
-          </div>
-          <div
-            className={cn(
-              "grid h-10 w-10 shrink-0 place-items-center rounded-md ring-1 ring-current/10",
-              toneMap[tone],
-            )}
-          >
-            <Icon className="h-5 w-5" />
-          </div>
-        </div>
-        {trend && trend.length > 1 ? <Sparkline data={trend} positive={sparkPositive} /> : null}
-      </CardContent>
-    </Card>
+    <div className="min-w-0">
+      <p className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
+        <Icon
+          className={cn("h-4 w-4 shrink-0", hasValue ? toneIcon[tone] : "text-muted-foreground")}
+          aria-hidden="true"
+        />
+        {label}
+      </p>
+      <p
+        data-metric
+        className={cn(
+          "mt-1 text-xl font-bold leading-7 sm:text-2xl tracking-[-0.022em]",
+          alert ? "text-danger" : "text-foreground",
+        )}
+      >
+        {value}
+      </p>
+      {delta ? (
+        <p
+          className={cn(
+            "mt-1 inline-flex items-center gap-1 text-[13px] font-medium",
+            positive ? "text-success" : "text-danger",
+          )}
+        >
+          {positive ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownRight className="h-4 w-4" />}
+          {delta}
+        </p>
+      ) : null}
+      {trend && trend.length > 1 ? (
+        <Sparkline data={trend} positive={trendPositive ?? positive} />
+      ) : null}
+    </div>
   );
 }

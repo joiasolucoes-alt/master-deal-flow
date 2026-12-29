@@ -6,12 +6,12 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DataTable, type DataColumn } from "@/components/app/data-table";
 import { PageHeader } from "@/components/app/page-header";
-import { StatCard } from "@/components/app/stat-card";
+import { StatCard, StatGroup } from "@/components/app/stat-card";
 import { Timeline } from "@/components/app/timeline";
 import { EmptyState } from "@/components/app/empty-state";
 import { InsightsPanel } from "@/components/app/insights-panel";
 import { useAppContext } from "@/features/app/app-context";
-import { formatCompactCurrency, formatCurrency, formatPercent } from "@/lib/format";
+import { formatCurrency, formatPercent } from "@/lib/format";
 import { filterOrdersForUser, filterSimulationsForUser } from "@/lib/visibility";
 import {
   buildClientInsight,
@@ -56,7 +56,16 @@ function ClientDetailPage() {
             catalog: products,
           })
         : null,
-    [clientName, visibleSimulations, visibleOrders, deliveries, financialTitles, freights, clients, products],
+    [
+      clientName,
+      visibleSimulations,
+      visibleOrders,
+      deliveries,
+      financialTitles,
+      freights,
+      clients,
+      products,
+    ],
   );
 
   if (!clientName || !insight) {
@@ -92,10 +101,10 @@ function ClientDetailPage() {
         description={location || "Histórico consolidado do cliente"}
       />
 
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <StatGroup>
         <StatCard
           label="Receita realizada"
-          value={formatCompactCurrency(summary.realizedRevenue)}
+          value={formatCurrency(summary.realizedRevenue)}
           delta={`${summary.orderCount} pedidos`}
           icon={TrendingUp}
           tone="success"
@@ -105,7 +114,9 @@ function ClientDetailPage() {
           value={formatPercent(summary.realizedMarginPercent, 1)}
           delta={`${formatPercent(summary.predictedMarginPercent, 1)} prevista`}
           icon={Percent}
-          tone={summary.realizedMarginPercent >= summary.predictedMarginPercent ? "success" : "danger"}
+          tone={
+            summary.realizedMarginPercent >= summary.predictedMarginPercent ? "success" : "danger"
+          }
         />
         <StatCard
           label="Produtos comprados"
@@ -116,12 +127,12 @@ function ClientDetailPage() {
         />
         <StatCard
           label="Saldo a receber"
-          value={formatCompactCurrency(summary.receivableOpenTotal)}
-          delta={formatCompactCurrency(summary.simulatedRevenue) + " simulado"}
+          value={formatCurrency(summary.receivableOpenTotal)}
+          delta={formatCurrency(summary.simulatedRevenue) + " simulado"}
           icon={CalendarClock}
           tone={summary.receivableOpenTotal > 0 ? "warning" : "success"}
         />
-      </div>
+      </StatGroup>
 
       <Tabs defaultValue="history" className="space-y-4">
         <TabsList>

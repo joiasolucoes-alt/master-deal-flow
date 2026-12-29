@@ -4,7 +4,7 @@ import { RotateCcw, Search, TriangleAlert } from "lucide-react";
 import { PageHeader } from "@/components/app/page-header";
 import { DataTable, type DataColumn } from "@/components/app/data-table";
 import { FilterBar } from "@/components/app/filter-bar";
-import { StatCard } from "@/components/app/stat-card";
+import { StatCard, StatGroup } from "@/components/app/stat-card";
 import { StatusBadge } from "@/components/app/status-badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -162,7 +162,7 @@ function AdjustmentsPage() {
         description="Simulações devolvidas para revisão antes de uma nova aprovação."
       />
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <StatGroup>
         <StatCard
           label="Reajustes pendentes"
           value={String(summary.total)}
@@ -175,7 +175,7 @@ function AdjustmentsPage() {
           icon={TriangleAlert}
           tone="info"
         />
-      </div>
+      </StatGroup>
 
       <FilterBar onClear={() => setSearch("")}>
         <label className="space-y-1 text-sm text-muted-foreground">

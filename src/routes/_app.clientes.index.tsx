@@ -4,14 +4,11 @@ import { Search, Users, WalletCards } from "lucide-react";
 import { PageHeader } from "@/components/app/page-header";
 import { FilterBar } from "@/components/app/filter-bar";
 import { DataTable, type DataColumn } from "@/components/app/data-table";
-import { StatCard } from "@/components/app/stat-card";
+import { StatCard, StatGroup } from "@/components/app/stat-card";
 import { Input } from "@/components/ui/input";
 import { useAppContext } from "@/features/app/app-context";
-import {
-  filterOrdersForUser,
-  filterSimulationsForUser,
-} from "@/lib/visibility";
-import { formatCompactCurrency, formatCurrency, formatDate, formatPercent } from "@/lib/format";
+import { filterOrdersForUser, filterSimulationsForUser } from "@/lib/visibility";
+import { formatCurrency, formatDate, formatPercent } from "@/lib/format";
 import { buildClientDirectory, type ClientSummary } from "@/features/insights/clientInsights";
 
 export const Route = createFileRoute("/_app/clientes/")({
@@ -109,7 +106,7 @@ function ClientsPage() {
         description="Explore o histórico, os produtos e a rentabilidade de cada cliente para preparar a próxima venda."
       />
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <StatGroup>
         <StatCard
           label="Clientes ativos"
           value={String(directory.length)}
@@ -119,12 +116,12 @@ function ClientsPage() {
         />
         <StatCard
           label="Receita realizada"
-          value={formatCompactCurrency(totalRealized)}
+          value={formatCurrency(totalRealized)}
           delta="Somatório dos clientes"
           icon={WalletCards}
           tone="success"
         />
-      </div>
+      </StatGroup>
 
       <FilterBar onClear={() => setSearch("")}>
         <label className="space-y-1 text-sm text-muted-foreground">

@@ -15,6 +15,7 @@ import {
   ArrowDownCircle,
   Banknote,
   CheckCircle2,
+  ChevronRight,
   CreditCard,
   FileCheck2,
   Paperclip,
@@ -23,8 +24,9 @@ import {
   Wallet,
 } from "lucide-react";
 import { PageHeader } from "@/components/app/page-header";
-import { StatCard } from "@/components/app/stat-card";
+import { StatCard, StatGroup } from "@/components/app/stat-card";
 import { DataTable, type DataColumn } from "@/components/app/data-table";
+import { EmptyState } from "@/components/app/empty-state";
 import { StatusBadge } from "@/components/app/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -38,6 +40,7 @@ import {
 } from "@/components/ui/dialog";
 import { CurrencyInput } from "@/components/app/currency-input";
 import { Input } from "@/components/ui/input";
+import { useSidebar } from "@/components/ui/sidebar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAppContext } from "@/features/app/app-context";
 import type { FinancialTitle, Order, Simulation } from "@/data/types";
@@ -109,6 +112,8 @@ function FinancialPage() {
   const { ver } = Route.useSearch();
   const navigate = useNavigate();
   const view = ver ?? getDefaultFinanceView(canFinance);
+  const currentView = FINANCE_VIEWS.find((item) => item.value === view) ?? FINANCE_VIEWS[0];
+  const { isMobile, state: menuState } = useSidebar();
   const visibleOrders = useMemo(() => filterOrdersForUser(orders, auth.user), [auth.user, orders]);
   const visibleSimulations = useMemo(
     () => filterSimulationsForUser(simulations, auth.user),
@@ -225,11 +230,17 @@ function FinancialPage() {
     [visibleOrders, visiblePayables],
   );
   const selectedReceivableOrderRow = useMemo(
-    () => receivableOrderRows.find((row) => row.order.id === selectedReceivableOrderId) ?? null,
+    () =>
+      receivableOrderRows.find((row) => row.order.id === selectedReceivableOrderId) ??
+      receivableOrderRows[0] ??
+      null,
     [receivableOrderRows, selectedReceivableOrderId],
   );
   const selectedPayableOrderRow = useMemo(
-    () => payableOrderRows.find((row) => row.order.id === selectedPayableOrderId) ?? null,
+    () =>
+      payableOrderRows.find((row) => row.order.id === selectedPayableOrderId) ??
+      payableOrderRows[0] ??
+      null,
     [payableOrderRows, selectedPayableOrderId],
   );
 
@@ -604,25 +615,8 @@ function FinancialPage() {
     }
   };
 
-  const receivableColumns = buildFinancialColumns(
-    "Cliente",
-    "Recebido",
-    openPaymentDialog,
-    openPaymentProof,
-    canFinance,
-  );
-  const payableColumns = buildFinancialColumns(
-    "Favorecido",
-    "Pago",
-    openPaymentDialog,
-    openPaymentProof,
-    canFinance,
-  );
-  const receivableOrderColumns = buildFinancialOrderColumns(
-    "Receber",
-    setSelectedReceivableOrderId,
-  );
-  const payableOrderColumns = buildFinancialOrderColumns("Pagar", setSelectedPayableOrderId);
+  const receivableOrderColumns = buildFinancialOrderColumns(setSelectedReceivableOrderId);
+  const payableOrderColumns = buildFinancialOrderColumns(setSelectedPayableOrderId);
   const negotiationPaymentColumns = buildNegotiationPaymentColumns(
     handlePayNegotiation,
     canFinance,
@@ -631,11 +625,24 @@ function FinancialPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Financeiro"
-        description="Fluxo de caixa, contas a receber, contas a pagar e impactos financeiros das negociações."
+        title={currentView.title}
+        description={currentView.description}
+        action={
+          view === "payable" ? (
+            <Button variant="outline" onClick={handleGeneratePayables}>
+              <Plus />
+              Gerar contas a pagar
+            </Button>
+          ) : view === "devolucao" ? (
+            <Button onClick={handleCreateReturnOrShortage} disabled={!canFinance}>
+              <Plus />
+              Abrir devolução/falta
+            </Button>
+          ) : null
+        }
       />
 
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <StatGroup>
         <StatCard
           label="Contas a receber"
           value={formatCurrency(totalReceive)}
@@ -660,7 +667,7 @@ function FinancialPage() {
           icon={Banknote}
           tone={projectedBalance >= 0 ? "success" : "danger"}
         />
-      </div>
+      </StatGroup>
 
       <Tabs
         value={view}
@@ -669,187 +676,103 @@ function FinancialPage() {
         }
         className="space-y-4"
       >
-        <TabsList className="h-auto flex-wrap justify-start">
-          {FINANCE_VIEWS.map((item) => (
-            <TabsTrigger key={item.value} value={item.value}>
-              {item.title}
-              {item.value === "billing" ? ` (${billableOrders.length})` : ""}
-            </TabsTrigger>
-          ))}
-        </TabsList>
+        {/* Com o menu lateral aberto, o submenu do Financeiro já faz esse papel. */}
+        {isMobile || menuState === "collapsed" ? (
+          <div className="overflow-x-auto pb-1">
+            <TabsList>
+              {FINANCE_VIEWS.map((item) => (
+                <TabsTrigger key={item.value} value={item.value}>
+                  {item.title}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
+        ) : null}
 
         <TabsContent value="negotiation-payment">
-          <Card className="shadow-card">
-            <CardHeader className="space-y-1">
-              <CardTitle>Pagamento de negociação</CardTitle>
-              <p className="text-sm text-muted-foreground">
-                Simulações aprovadas pelo Gestor. Pague o fornecedor da mercadoria e anexe o
-                comprovante: é só esse pagamento que libera o Comercial para gerar o pedido.
-              </p>
-            </CardHeader>
-            <CardContent>
-              <DataTable
-                columns={negotiationPaymentColumns}
-                data={negotiationPaymentRows}
-                emptyTitle="Sem negociações aguardando pagamento"
-                emptyDescription="Quando o Gestor aprovar uma proposta, ela aparecerá nesta fila."
-              />
-            </CardContent>
-          </Card>
+          <DataTable
+            columns={negotiationPaymentColumns}
+            data={negotiationPaymentRows}
+            emptyTitle="Sem negociações aguardando pagamento"
+            emptyDescription="Quando o Gestor aprovar uma proposta, ela aparecerá nesta fila."
+          />
         </TabsContent>
 
         <TabsContent value="billing">
-          <Card className="shadow-card">
-            <CardHeader className="space-y-1">
-              <CardTitle>Faturamento de pedidos</CardTitle>
-              <p className="text-sm text-muted-foreground">
-                Registre a NF e as parcelas. Isso gera as contas a receber e libera o frete.
-              </p>
-            </CardHeader>
-            <CardContent>
-              <DataTable
-                columns={buildBillingOrderColumns(
-                  (order) => setBillingOrderId(order.id),
-                  canBilling,
-                )}
-                data={billableOrders}
-                emptyTitle="Sem pedidos para faturar"
-                emptyDescription="Quando o Comercial confirmar um pedido, ele aparece nesta fila."
-              />
-            </CardContent>
-          </Card>
+          <DataTable
+            columns={buildBillingOrderColumns((order) => setBillingOrderId(order.id), canBilling)}
+            data={billableOrders}
+            emptyTitle="Sem pedidos para faturar"
+            emptyDescription="Quando o Comercial confirmar um pedido, ele aparece nesta fila."
+          />
         </TabsContent>
 
         <TabsContent value="receivable">
-          <div className="space-y-4">
-            <FinancialOrderCard
-              title="Pedidos com contas a receber"
-              description="As parcelas são criadas quando a NF é registrada. Clique em um pedido para ver e baixar os recebimentos dele."
-              columns={receivableOrderColumns}
-              rows={receivableOrderRows}
-              selectedOrderId={selectedReceivableOrderId}
-              onSelect={setSelectedReceivableOrderId}
-              emptyDescription="Não há pedidos com contas a receber para exibir."
-            />
-            {selectedReceivableOrderRow ? (
-              <FinancialTitleCard
-                title={`Contas a receber — ${selectedReceivableOrderRow.order.number}`}
-                columns={receivableColumns}
-                titles={selectedReceivableOrderRow.titles}
-                emptyDescription="Este pedido ainda não possui contas a receber."
-              />
-            ) : null}
-          </div>
+          <OrderTitles
+            rows={receivableOrderRows}
+            columns={receivableOrderColumns}
+            selected={selectedReceivableOrderRow}
+            onSelect={setSelectedReceivableOrderId}
+            paidLabel="Recebido"
+            canManage={canFinance}
+            onRegisterPayment={openPaymentDialog}
+            onOpenProof={openPaymentProof}
+            emptyDescription="Não há pedidos com contas a receber para exibir."
+          />
         </TabsContent>
 
         <TabsContent value="payable">
-          <div className="space-y-4">
-            <FinancialOrderCard
-              title="Pedidos com contas a pagar"
-              description="Clique em um pedido para ver e baixar somente os pagamentos dele."
-              actionLabel="Gerar contas a pagar"
-              onGenerate={handleGeneratePayables}
-              columns={payableOrderColumns}
-              rows={payableOrderRows}
-              selectedOrderId={selectedPayableOrderId}
-              onSelect={setSelectedPayableOrderId}
-              emptyDescription="Não há pedidos com contas a pagar para exibir."
-            />
-            {selectedPayableOrderRow ? (
-              <FinancialTitleCard
-                title={`Contas a pagar — ${selectedPayableOrderRow.order.number}`}
-                columns={payableColumns}
-                titles={selectedPayableOrderRow.titles}
-                emptyDescription="Este pedido ainda não possui contas a pagar."
-              />
-            ) : null}
-          </div>
+          <OrderTitles
+            rows={payableOrderRows}
+            columns={payableOrderColumns}
+            selected={selectedPayableOrderRow}
+            onSelect={setSelectedPayableOrderId}
+            paidLabel="Pago"
+            canManage={canFinance}
+            onRegisterPayment={openPaymentDialog}
+            onOpenProof={openPaymentProof}
+            emptyDescription="Não há pedidos com contas a pagar para exibir."
+          />
         </TabsContent>
 
         <TabsContent value="boletos">
-          <Card className="shadow-card">
-            <CardHeader className="space-y-1">
-              <CardTitle>Boletos</CardTitle>
-              <p className="text-sm text-muted-foreground">
-                Boletos e contas geradas no faturamento. Antecipe ou prorrogue por aqui.
-              </p>
-            </CardHeader>
-            <CardContent>
-              <DataTable
-                columns={buildBoletoColumns(
-                  handleAnticipateTitle,
-                  handleExtendTitle,
-                  canBilling || canFinance,
-                )}
-                data={boletoTitles}
-                emptyTitle="Sem boletos faturados"
-                emptyDescription="Registre o faturamento para gerar boletos/contas a receber."
-              />
-            </CardContent>
-          </Card>
+          <DataTable
+            columns={buildBoletoColumns(
+              handleAnticipateTitle,
+              handleExtendTitle,
+              canBilling || canFinance,
+            )}
+            data={boletoTitles}
+            emptyTitle="Sem boletos faturados"
+            emptyDescription="Registre o faturamento para gerar boletos/contas a receber."
+          />
         </TabsContent>
 
         <TabsContent value="antecipacao">
-          <Card className="shadow-card">
-            <CardHeader className="space-y-1">
-              <CardTitle>Antecipação</CardTitle>
-              <p className="text-sm text-muted-foreground">
-                Títulos recebidos antes do vencimento e o custo de cada um.
-              </p>
-            </CardHeader>
-            <CardContent>
-              <DataTable
-                columns={buildFinancialEventColumns("Custo de antecipação")}
-                data={anticipationTitles}
-                emptyTitle="Sem antecipações"
-                emptyDescription="Use a ação Antecipar em um boleto para registrar custo financeiro."
-              />
-            </CardContent>
-          </Card>
+          <DataTable
+            columns={buildFinancialEventColumns("Custo de antecipação")}
+            data={anticipationTitles}
+            emptyTitle="Sem antecipações"
+            emptyDescription="Use a ação Antecipar em um boleto para registrar custo financeiro."
+          />
         </TabsContent>
 
         <TabsContent value="prorrogacao">
-          <Card className="shadow-card">
-            <CardHeader className="space-y-1">
-              <CardTitle>Prorrogação</CardTitle>
-              <p className="text-sm text-muted-foreground">
-                Títulos com vencimento adiado e o custo de cada um.
-              </p>
-            </CardHeader>
-            <CardContent>
-              <DataTable
-                columns={buildFinancialEventColumns("Custo de prorrogação")}
-                data={extensionTitles}
-                emptyTitle="Sem prorrogações"
-                emptyDescription="Use a ação Prorrogar em um boleto ou título para registrar o custo."
-              />
-            </CardContent>
-          </Card>
+          <DataTable
+            columns={buildFinancialEventColumns("Custo de prorrogação")}
+            data={extensionTitles}
+            emptyTitle="Sem prorrogações"
+            emptyDescription="Use a ação Prorrogar em um boleto ou título para registrar o custo."
+          />
         </TabsContent>
 
         <TabsContent value="devolucao">
-          <Card className="shadow-card">
-            <CardHeader className="space-y-1">
-              <CardTitle>Devoluções e faltas</CardTitle>
-              <p className="text-sm text-muted-foreground">
-                Diferenças de mercadoria e quem responde pelo custo.
-              </p>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div className="flex justify-end">
-                <Button onClick={handleCreateReturnOrShortage} disabled={!canFinance}>
-                  <Plus />
-                  Abrir devolução/falta
-                </Button>
-              </div>
-              <DataTable
-                columns={buildFinancialEventColumns("Responsável pelo custo")}
-                data={adjustmentTitles}
-                emptyTitle="Sem devoluções ou faltas"
-                emptyDescription="Abra um controle quando houver devolução, falta ou diferença de mercadoria."
-              />
-            </CardContent>
-          </Card>
+          <DataTable
+            columns={buildFinancialEventColumns("Responsável pelo custo")}
+            data={adjustmentTitles}
+            emptyTitle="Sem devoluções ou faltas"
+            emptyDescription="Abra um controle quando houver devolução, falta ou diferença de mercadoria."
+          />
         </TabsContent>
       </Tabs>
 
@@ -877,7 +800,7 @@ function FinancialPage() {
                 width={72}
               />
               <Tooltip
-                cursor={{ fill: "color-mix(in oklab, var(--color-primary) 8%, transparent)" }}
+                cursor={{ fill: "color-mix(in oklab, var(--color-chart-1) 8%, transparent)" }}
                 formatter={(v) => formatCurrency(Number(v))}
                 contentStyle={{
                   background: "var(--color-card)",
@@ -899,7 +822,7 @@ function FinancialPage() {
                 dataKey="entradas"
                 name="Entradas"
                 radius={[8, 8, 0, 0]}
-                fill="var(--color-primary)"
+                fill="var(--color-chart-1)"
                 animationDuration={800}
               />
               <Bar
@@ -1119,93 +1042,6 @@ function FinancialPage() {
   );
 }
 
-function buildFinancialColumns(
-  partyLabel: string,
-  paidLabel: string,
-  onRegisterPayment: (title: FinancialTitle) => void,
-  onOpenProof: (title: FinancialTitle) => void,
-  canManage: boolean,
-): DataColumn<FinancialTitle>[] {
-  return [
-    {
-      key: "doc",
-      header: "Documento",
-      cell: (r) => <span className="font-medium">{r.titleNumber}</span>,
-    },
-    { key: "client", header: partyLabel, cell: (r) => r.client },
-    {
-      key: "order",
-      header: "Pedido/Proposta",
-      cell: (r) => (
-        <div>
-          <p>{r.orderNumber ?? r.simulationNumber ?? "-"}</p>
-          {r.type === "payable" ? (
-            <p className="text-xs text-muted-foreground">{getPayableTypeLabel(r)}</p>
-          ) : null}
-        </div>
-      ),
-    },
-    { key: "due", header: "Vencimento", cell: (r) => formatDate(r.dueDate) },
-    {
-      key: "value",
-      header: "Valor",
-      className: "text-right",
-      cell: (r) => <span className="font-medium">{formatCurrency(r.amount)}</span>,
-    },
-    {
-      key: "paid",
-      header: paidLabel,
-      className: "text-right",
-      cell: (r) => formatCurrency(r.paidAmount),
-    },
-    {
-      key: "remaining",
-      header: "Saldo",
-      className: "text-right",
-      cell: (r) => <span className="font-medium">{formatCurrency(getRemainingAmount(r))}</span>,
-    },
-    {
-      key: "status",
-      header: "Status",
-      cell: (r) => <StatusBadge status={getStatusLabel(r.status)} />,
-    },
-    {
-      key: "actions",
-      header: "",
-      className: "text-right",
-      cell: (r) => (
-        <div className="flex justify-end gap-2">
-          {hasPaymentProof(r) ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={(event) => {
-                event.stopPropagation();
-                onOpenProof(r);
-              }}
-            >
-              <Paperclip />
-              Comprovante
-            </Button>
-          ) : null}
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!canManage || r.status === "paid" || r.status === "cancelled"}
-            onClick={(event) => {
-              event.stopPropagation();
-              onRegisterPayment(r);
-            }}
-          >
-            <CheckCircle2 />
-            Dar baixa
-          </Button>
-        </div>
-      ),
-    },
-  ];
-}
-
 function buildBoletoColumns(
   onAnticipate: (title: FinancialTitle) => void,
   onExtend: (title: FinancialTitle) => void,
@@ -1352,7 +1188,6 @@ function buildFinancialOrderRows(orders: Order[], titles: FinancialTitle[]): Fin
 }
 
 function buildFinancialOrderColumns(
-  actionLabel: string,
   onSelect: (orderId: string) => void,
 ): DataColumn<FinancialOrderRow>[] {
   return [
@@ -1361,12 +1196,11 @@ function buildFinancialOrderColumns(
       header: "Pedido",
       cell: (row) => (
         <div>
-          <p className="font-semibold text-foreground">{row.order.number}</p>
+          <p className="whitespace-nowrap font-semibold text-foreground">{row.order.number}</p>
           <p className="text-xs text-muted-foreground">{row.order.client}</p>
         </div>
       ),
     },
-    { key: "owner", header: "Comercial", cell: (row) => row.order.owner },
     {
       key: "amount",
       header: "Valor previsto",
@@ -1376,7 +1210,7 @@ function buildFinancialOrderColumns(
     {
       key: "paid",
       header: "Baixado",
-      className: "text-right",
+      className: "hidden text-right sm:table-cell",
       cell: (row) => formatCurrency(row.paidAmount),
     },
     {
@@ -1386,14 +1220,16 @@ function buildFinancialOrderColumns(
       cell: (row) => <span className="font-medium">{formatCurrency(row.remainingAmount)}</span>,
     },
     {
-      key: "titles",
-      header: "Títulos",
-      cell: (row) => `${row.openTitles}/${row.titles.length} em aberto`,
-    },
-    {
       key: "status",
       header: "Status",
-      cell: (row) => <StatusBadge status={row.status} />,
+      cell: (row) => (
+        <div>
+          <StatusBadge status={row.status} />
+          <p className="mt-1 whitespace-nowrap text-xs text-muted-foreground">
+            {row.openTitles} de {row.titles.length} em aberto
+          </p>
+        </div>
+      ),
     },
     {
       key: "actions",
@@ -1401,14 +1237,16 @@ function buildFinancialOrderColumns(
       className: "text-right",
       cell: (row) => (
         <Button
-          size="sm"
-          variant="outline"
+          size="icon"
+          variant="ghost"
+          className="h-8 w-8"
+          aria-label={`Ver contas de ${row.order.number}`}
           onClick={(event) => {
             event.stopPropagation();
             onSelect(row.order.id);
           }}
         >
-          {actionLabel}
+          <ChevronRight />
         </Button>
       ),
     },
@@ -1619,120 +1457,121 @@ function buildBillingOrderColumns(
   ];
 }
 
-function FinancialTitleCard({
-  title,
-  columns,
-  titles,
-  emptyDescription,
-}: {
-  title: string;
-  columns: DataColumn<FinancialTitle>[];
-  titles: FinancialTitle[];
-  emptyDescription: string;
-}) {
-  return (
-    <Card className="shadow-card">
-      <CardHeader className="flex-row items-center justify-between space-y-0">
-        <CardTitle>{title}</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <Tabs defaultValue="all">
-          <TabsList>
-            <TabsTrigger value="all">Todos</TabsTrigger>
-            <TabsTrigger value="pending">A vencer</TabsTrigger>
-            <TabsTrigger value="overdue">Vencidos</TabsTrigger>
-            <TabsTrigger value="paid">Pagos</TabsTrigger>
-          </TabsList>
-          <TabsContent value="all" className="pt-4">
-            <DataTable
-              columns={columns}
-              data={titles}
-              emptyTitle="Sem registros"
-              emptyDescription={emptyDescription}
-            />
-          </TabsContent>
-          <TabsContent value="pending" className="pt-4">
-            <DataTable
-              columns={columns}
-              data={titles.filter((r) => r.status === "open" || r.status === "partial")}
-              emptyTitle="Sem registros"
-              emptyDescription="Não há contas a vencer."
-            />
-          </TabsContent>
-          <TabsContent value="overdue" className="pt-4">
-            <DataTable
-              columns={columns}
-              data={titles.filter((r) => r.status === "overdue")}
-              emptyTitle="Sem vencidos"
-              emptyDescription="Sem contas vencidas."
-            />
-          </TabsContent>
-          <TabsContent value="paid" className="pt-4">
-            <DataTable
-              columns={columns}
-              data={titles.filter((r) => r.status === "paid")}
-              emptyTitle="Sem pagamentos"
-              emptyDescription="Sem contas pagas."
-            />
-          </TabsContent>
-        </Tabs>
-      </CardContent>
-    </Card>
-  );
-}
-
-function FinancialOrderCard({
-  title,
-  description,
-  actionLabel,
-  onGenerate,
-  columns,
+/** Pedidos à esquerda e, ao lado, as contas do pedido escolhido. */
+function OrderTitles({
   rows,
-  selectedOrderId,
+  columns,
+  selected,
   onSelect,
+  paidLabel,
+  canManage,
+  onRegisterPayment,
+  onOpenProof,
   emptyDescription,
 }: {
-  title: string;
-  description: string;
-  actionLabel?: string;
-  onGenerate?: () => void;
-  columns: DataColumn<FinancialOrderRow>[];
   rows: FinancialOrderRow[];
-  selectedOrderId: string | null;
+  columns: DataColumn<FinancialOrderRow>[];
+  selected: FinancialOrderRow | null;
   onSelect: (orderId: string) => void;
+  paidLabel: string;
+  canManage: boolean;
+  onRegisterPayment: (title: FinancialTitle) => void;
+  onOpenProof: (title: FinancialTitle) => void;
   emptyDescription: string;
 }) {
-  const selectedOrder = rows.find((row) => row.order.id === selectedOrderId);
+  if (!selected) {
+    return <EmptyState title="Sem pedidos" description={emptyDescription} />;
+  }
+  const remaining = rows.reduce((sum, row) => sum + row.remainingAmount, 0);
 
   return (
-    <Card className="shadow-card">
-      <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
-        <div>
-          <CardTitle>{title}</CardTitle>
-          <p className="mt-1 text-sm text-muted-foreground">{description}</p>
-          {selectedOrder ? (
-            <p className="mt-2 text-xs font-medium text-primary">
-              Selecionado: {selectedOrder.order.number} • {selectedOrder.order.client}
-            </p>
-          ) : null}
-        </div>
-        {onGenerate ? (
-          <Button size="sm" variant="soft" onClick={onGenerate}>
-            <Plus />
-            {actionLabel}
-          </Button>
-        ) : null}
-      </CardHeader>
-      <CardContent>
-        <DataTable
-          columns={columns}
-          data={rows}
-          onRowClick={(row) => onSelect(row.order.id)}
-          emptyTitle="Sem pedidos"
-          emptyDescription={emptyDescription}
-        />
-      </CardContent>
-    </Card>
+    <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
+      <Card className="min-w-0">
+        <CardContent className="p-4">
+          <DataTable
+            columns={columns}
+            data={rows}
+            onRowClick={(row) => onSelect(row.order.id)}
+            isRowSelected={(row) => row.order.id === selected.order.id}
+            emptyTitle="Sem pedidos"
+            emptyDescription={emptyDescription}
+          />
+          <p className="mt-3 flex flex-wrap justify-between gap-2 border-t border-border px-3 pt-4 text-sm text-muted-foreground">
+            <span>
+              {rows.length} {rows.length === 1 ? "pedido" : "pedidos"}
+            </span>
+            <span>
+              Saldo <strong className="text-foreground">{formatCurrency(remaining)}</strong>
+            </span>
+          </p>
+        </CardContent>
+      </Card>
+
+      <Card className="xl:sticky xl:top-20">
+        <CardHeader className="pb-2">
+          <CardTitle>{selected.order.number}</CardTitle>
+          <p className="text-[13px] text-muted-foreground">
+            {selected.order.client} · {selected.order.owner}
+          </p>
+        </CardHeader>
+        <CardContent className="divide-y divide-border">
+          {selected.titles.map((title) => {
+            const closed = title.status === "paid" || title.status === "cancelled";
+            return (
+              <div key={title.id} className="space-y-2.5 py-4 last:pb-0">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[15px] font-semibold leading-5">
+                      {title.type === "payable" ? getPayableTypeLabel(title) : title.titleNumber}
+                    </p>
+                    <p className="break-words text-[13px] text-muted-foreground">
+                      {title.type === "payable" ? `${title.titleNumber} · ` : ""}
+                      {title.client}
+                    </p>
+                    <p className="text-[13px] text-muted-foreground">
+                      Vence em {formatDate(title.dueDate)}
+                    </p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="text-[15px] font-semibold tabular-nums leading-5">
+                      {formatCurrency(title.amount)}
+                    </p>
+                    {title.paidAmount > 0 && title.status !== "paid" ? (
+                      <p className="text-[13px] tabular-nums text-muted-foreground">
+                        {paidLabel} {formatCurrency(title.paidAmount)}
+                        <br />
+                        Falta {formatCurrency(getRemainingAmount(title))}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusBadge status={getStatusLabel(title.status)} />
+                  <span className="ml-auto flex gap-2">
+                    {hasPaymentProof(title) ? (
+                      <Button size="sm" variant="ghost" onClick={() => onOpenProof(title)}>
+                        <Paperclip />
+                        Comprovante
+                      </Button>
+                    ) : null}
+                    {closed ? null : (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!canManage}
+                        onClick={() => onRegisterPayment(title)}
+                      >
+                        Dar baixa
+                      </Button>
+                    )}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </CardContent>
+      </Card>
+    </div>
   );
 }
 

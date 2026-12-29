@@ -37,6 +37,8 @@ const statusTone: Record<string, string> = {
   "A vencer": "border-transparent bg-info-soft text-info",
   Parcial: "border-transparent bg-warning-soft text-warning",
   Pago: "border-transparent bg-success-soft text-success",
+  Quitado: "border-transparent bg-success-soft text-success",
+  "Em aberto": "border-transparent bg-info-soft text-info",
   Vencido: "border-transparent bg-danger-soft text-danger",
   Cancelado: "border-transparent bg-danger-soft text-danger",
   Cotação: "border-transparent bg-info-soft text-info",
@@ -71,7 +73,7 @@ const toneToColor: Record<string, string> = {
   "text-danger": "var(--color-danger)",
   "text-warning": "var(--color-warning)",
   "text-info": "var(--color-info)",
-  "text-primary": "var(--color-primary)",
+  "text-primary": "var(--color-chart-1)",
   "text-muted-foreground": "var(--color-muted-foreground)",
 };
 
@@ -102,7 +104,10 @@ export function StatusBadge({ status }: { status: string }) {
   const label = resolveStatusLabel(status);
   return (
     <Badge
-      className={cn("rounded-full px-3 py-1 font-medium", statusTone[label] ?? statusTone.Rascunho)}
+      className={cn(
+        "whitespace-nowrap rounded-full px-2.5 py-1 font-semibold",
+        statusTone[label] ?? statusTone.Rascunho,
+      )}
     >
       {label}
     </Badge>

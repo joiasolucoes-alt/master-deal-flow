@@ -10,42 +10,29 @@ export function ProgressStepper({
   onStepChange?: (index: number) => void;
 }) {
   return (
-    <ol className="flex max-w-full gap-2 overflow-x-auto pb-2 xl:grid xl:grid-cols-6 xl:overflow-visible xl:pb-0">
+    <ol className="flex max-w-full gap-2 overflow-x-auto pb-1 xl:overflow-visible">
       {steps.map((step, index) => {
         const active = index === activeStep;
-        const complete = index < activeStep;
         return (
-          <li key={step} className="min-w-[152px] xl:min-w-0">
+          <li key={step} className="min-w-[104px] flex-1">
             <button
               type="button"
+              aria-current={active ? "step" : undefined}
               onClick={() => onStepChange?.(index)}
               className={cn(
-                "grid w-full grid-cols-[auto_1fr] items-center gap-2 rounded-md border px-3 py-2.5 text-left transition-colors",
+                "group/step w-full rounded-lg pb-1 pt-1.5 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 active
-                  ? "border-primary bg-primary-soft"
-                  : "border-border bg-card hover:bg-muted/40",
+                  ? "font-semibold text-foreground"
+                  : "font-medium text-muted-foreground hover:text-foreground",
               )}
             >
               <span
                 className={cn(
-                  "grid h-7 w-7 place-items-center rounded-full border text-xs font-semibold",
-                  active || complete
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-border text-muted-foreground",
+                  "mb-2 block h-1 rounded-full transition-colors",
+                  index <= activeStep ? "bg-chart-1" : "bg-sidebar-accent",
                 )}
-              >
-                {index + 1}
-              </span>
-              <span className="min-w-0">
-                <span
-                  className={cn(
-                    "block truncate text-sm font-medium",
-                    active ? "text-primary" : "text-foreground",
-                  )}
-                >
-                  {step}
-                </span>
-              </span>
+              />
+              {step}
             </button>
           </li>
         );

@@ -6,7 +6,7 @@ import { FilterBar } from "@/components/app/filter-bar";
 import { DataTable, type DataColumn } from "@/components/app/data-table";
 import { StatusBadge } from "@/components/app/status-badge";
 import { ViabilityBadge } from "@/components/app/viability-badge";
-import { StatCard } from "@/components/app/stat-card";
+import { StatCard, StatGroup } from "@/components/app/stat-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -188,7 +188,7 @@ function SimulationsPage() {
         }
       />
 
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <StatGroup>
         <StatCard
           label="Total de simulações"
           value={String(summary.total)}
@@ -213,7 +213,7 @@ function SimulationsPage() {
           icon={BadgeDollarSign}
           tone="success"
         />
-      </div>
+      </StatGroup>
 
       <FilterBar
         onClear={() => {

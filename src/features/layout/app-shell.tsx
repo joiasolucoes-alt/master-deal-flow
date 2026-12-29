@@ -3,6 +3,7 @@ import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app/app-sidebar";
 import { AppHeader } from "@/components/app/app-header";
+import { MobileTabBar } from "@/components/app/mobile-tab-bar";
 import { LoadingState } from "@/components/app/loading-state";
 import { Button } from "@/components/ui/button";
 import { useAppContext } from "@/features/app/app-context";
@@ -39,7 +40,7 @@ export function AppShell() {
   if (!auth.hasAccess) {
     return (
       <div className="grid min-h-dvh place-items-center bg-background p-6">
-        <div className="max-w-md rounded-2xl border border-border bg-card p-6 text-center shadow-card">
+        <div className="max-w-md rounded-[20px] bg-card p-6 text-center shadow-card">
           <h1 className="text-xl font-semibold text-foreground">Usuário sem permissão</h1>
           <p className="mt-2 text-sm text-muted-foreground">
             {auth.accessError ?? "Usuário autenticado, mas sem acesso ao Master Flow."}
@@ -58,10 +59,14 @@ export function AppShell() {
         <AppSidebar />
         <SidebarInset className="h-dvh min-w-0 overflow-auto bg-shell">
           <AppHeader />
-          <div key={pathname} className="animate-page min-w-0 flex-1 p-4 md:p-6 lg:p-8">
+          <div
+            key={pathname}
+            className="animate-page min-w-0 flex-1 p-4 pb-28 md:px-6 md:pb-8 md:pt-3 lg:px-8"
+          >
             <Outlet />
           </div>
         </SidebarInset>
+        <MobileTabBar />
       </div>
     </SidebarProvider>
   );

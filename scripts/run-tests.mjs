@@ -2014,7 +2014,7 @@ const walletCoverageSql = readFileSync(
   "utf8",
 );
 const sidebarSource = readFileSync(
-  new URL("../src/components/app/app-sidebar.tsx", import.meta.url),
+  new URL("../src/components/app/navigation.ts", import.meta.url),
   "utf8",
 );
 

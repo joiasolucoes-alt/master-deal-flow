@@ -35,7 +35,7 @@ import { toast } from "sonner";
 import { DataTable, type DataColumn } from "@/components/app/data-table";
 import { DetailDrawer } from "@/components/app/detail-drawer";
 import { PageHeader } from "@/components/app/page-header";
-import { StatCard } from "@/components/app/stat-card";
+import { StatCard, StatGroup } from "@/components/app/stat-card";
 import { getStatusColor } from "@/components/app/status-badge";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -644,17 +644,17 @@ function ReportsPage() {
         }
       />
 
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+      <StatGroup>
         <StatCard
           label="Receita recebida"
-          value={formatCompactCurrency(realizedSummary.realizedRevenueTotal)}
+          value={formatCurrency(realizedSummary.realizedRevenueTotal)}
           delta={`${realizedSummary.completedOrders} entregues e quitados`}
           icon={WalletCards}
           tone="info"
         />
         <StatCard
           label="Lucro realizado"
-          value={formatCompactCurrency(realizedSummary.realizedProfit)}
+          value={formatCurrency(realizedSummary.realizedProfit)}
           delta={formatCurrency(realizedSummary.commissionTotal) + " em comissão"}
           icon={BadgeDollarSign}
           tone={realizedSummary.realizedProfit >= 0 ? "success" : "danger"}
@@ -668,8 +668,8 @@ function ReportsPage() {
         />
         <StatCard
           label="Saldo a receber"
-          value={formatCompactCurrency(realizedSummary.receivableOpenTotal)}
-          delta={formatCompactCurrency(realizedSummary.costPaidTotal) + " custos pagos"}
+          value={formatCurrency(realizedSummary.receivableOpenTotal)}
+          delta={formatCurrency(realizedSummary.costPaidTotal) + " custos pagos"}
           icon={Scale}
           tone={realizedSummary.receivableOpenTotal > 0 ? "warning" : "success"}
         />
@@ -680,7 +680,7 @@ function ReportsPage() {
           icon={CheckCircle2}
           tone={operationClosureSummary.pending > 0 ? "warning" : "success"}
         />
-      </div>
+      </StatGroup>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card className="shadow-card">
@@ -726,7 +726,7 @@ function ReportsPage() {
                 <Line
                   type="monotone"
                   dataKey="value"
-                  stroke="var(--color-primary)"
+                  stroke="var(--color-chart-1)"
                   strokeWidth={3}
                   dot={{ r: 4, strokeWidth: 2, stroke: "var(--color-card)" }}
                   activeDot={{ r: 6 }}
@@ -802,7 +802,7 @@ function ReportsPage() {
                   width={180}
                 />
                 <Tooltip
-                  cursor={{ fill: "color-mix(in oklab, var(--color-primary) 8%, transparent)" }}
+                  cursor={{ fill: "color-mix(in oklab, var(--color-chart-1) 8%, transparent)" }}
                   formatter={(v) => formatCurrency(Number(v))}
                   contentStyle={{
                     background: "var(--color-card)",
@@ -815,7 +815,7 @@ function ReportsPage() {
                 <Bar
                   dataKey="value"
                   radius={[0, 8, 8, 0]}
-                  fill="var(--color-primary)"
+                  fill="var(--color-chart-1)"
                   animationDuration={900}
                 />
               </BarChart>
@@ -1037,7 +1037,7 @@ function RealizedResultDetail({
             />
           </div>
           <div className="rounded-md border border-border bg-muted/30 p-4">
-            <p className="text-xs font-semibold uppercase text-muted-foreground">Conta do lucro</p>
+            <p className="text-xs font-semibold text-muted-foreground">Conta do lucro</p>
             <p className="mt-2 text-sm font-medium text-foreground">
               {formatCurrency(result.realizedRevenueTotal)} recebidos −{" "}
               {formatCurrency(result.costPaidTotal)} em custos pagos −{" "}

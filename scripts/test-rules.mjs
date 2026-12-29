@@ -489,6 +489,33 @@ try {
     assert.equal(calls.length, 1);
   }
 
+  // Fila "Precisa de você": cada perfil só vê o que pode resolver.
+  {
+    const { getWorkQueue } = await load("/src/features/dashboard/workQueue.ts");
+    const person = (name, role) => ({ id: name, name, email: "", role, status: "Ativo" });
+    const simulation = (id, status, owner = "Vendedor Um") => ({ ...sample, id, status, owner });
+    const data = {
+      simulations: [
+        simulation("s1", "Pendente de aprovação"),
+        simulation("s2", "Aguardando pagamento"),
+        simulation("s3", "Aguardando validação comercial"),
+      ],
+      orders: [],
+      financialTitles: [],
+      freights: [],
+    };
+    const queue = (user) => getWorkQueue(data, user).map((item) => item.id);
+    assert.deepEqual(queue(person("Chefe", "Gestor")), ["approve"]);
+    assert.deepEqual(queue(person("Caixa", "Financeiro")), ["pay"]);
+    assert.deepEqual(queue(person("Vendedor Um", "Comercial")), ["confirm"]);
+    assert.deepEqual(queue(person("Outra Pessoa", "Comercial")), []);
+    assert.deepEqual(queue(person("Pátio", "Frete")), []);
+    assert.equal(freight.getFreightStepsDone("quoted", false), 0);
+    assert.equal(freight.getFreightStepsDone("quoted", true), 1);
+    assert.equal(freight.getFreightStepsDone("in_route", true), 3);
+    assert.equal(freight.getFreightStepsDone("delivered", true), 4);
+  }
+
   console.log("Testes das regras no código real passaram.");
 } finally {
   await server.close();

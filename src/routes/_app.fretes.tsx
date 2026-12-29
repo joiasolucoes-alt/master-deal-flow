@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import {
+  ClipboardList,
+  Banknote,
   ArrowRight,
   CheckCircle2,
   Circle,
@@ -18,7 +20,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { PageHeader } from "@/components/app/page-header";
-import { StatCard } from "@/components/app/stat-card";
+import { StatCard, StatGroup } from "@/components/app/stat-card";
 import { StatusBadge } from "@/components/app/status-badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -52,6 +54,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { useSidebar } from "@/components/ui/sidebar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAppContext } from "@/features/app/app-context";
 import type {
@@ -64,8 +67,10 @@ import type {
   SimulationProduct,
 } from "@/data/types";
 import {
+  FREIGHT_STEPS,
   createFreightFromOrder,
   getFreightSituationLabel,
+  getFreightStepsDone,
   getFreightStatusLabel,
   getNextFreightStatus,
   updateOrderFromFreight,
@@ -207,6 +212,7 @@ function FreightsPage() {
   const [selectedFreightId, setSelectedFreightId] = useState<string | null>(null);
   const { ver } = Route.useSearch();
   const navigate = useNavigate();
+  const { isMobile, state: menuState } = useSidebar();
   const registry = useFreightRegistry();
   const registryKind = canOperate && isRegistryKind(ver) ? ver : null;
   const bucketFilter: FreightBucket | "all" = ver && !isRegistryKind(ver) ? ver : "all";
@@ -828,50 +834,64 @@ function FreightsPage() {
         <FreightRegistryPanel key={registryKind} kind={registryKind} registry={registry} />
       ) : (
         <>
-          <div className="grid gap-4 md:grid-cols-3">
+          <StatGroup>
             <StatCard label="Fretes ativos" value={String(activeCount)} icon={Truck} tone="info" />
-            <StatCard label="Em rota" value={String(transit)} icon={MapPin} tone="warning" />
+            <StatCard
+              label={FREIGHT_BUCKET_LABEL.preparation}
+              value={String(bucketCounts.preparation)}
+              icon={ClipboardList}
+              tone="info"
+            />
+            <StatCard
+              label={FREIGHT_BUCKET_LABEL.released}
+              value={String(bucketCounts.released)}
+              icon={CheckCircle2}
+              tone="info"
+            />
+            <StatCard label="Em rota" value={String(transit)} icon={MapPin} tone="info" />
             <StatCard
               label="Valor contratado"
               value={formatCurrency(value)}
-              icon={Truck}
-              tone="success"
+              icon={Banknote}
+              tone="info"
             />
-          </div>
+          </StatGroup>
 
-          <div className="grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)] xl:grid-cols-[380px_minmax(0,1fr)]">
+          <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[300px_minmax(0,1fr)] xl:grid-cols-[360px_minmax(0,1fr)]">
             <Card className="shadow-card">
-              <CardHeader className="space-y-3">
-                <CardTitle className="text-base">Painel de fretes</CardTitle>
-                <Tabs
-                  value={bucketFilter}
-                  onValueChange={(value) =>
-                    void navigate({
-                      to: "/fretes",
-                      search: value === "all" ? {} : { ver: value as FreightBucket },
-                    })
-                  }
-                >
-                  <TabsList className="h-auto w-full flex-wrap justify-start gap-1">
-                    <TabsTrigger value="all">Todos ({total})</TabsTrigger>
-                    <TabsTrigger value="preparation">
-                      {FREIGHT_BUCKET_LABEL.preparation} ({bucketCounts.preparation})
-                    </TabsTrigger>
-                    <TabsTrigger value="released">
-                      {FREIGHT_BUCKET_LABEL.released} ({bucketCounts.released})
-                    </TabsTrigger>
-                    <TabsTrigger value="in_progress">
-                      {FREIGHT_BUCKET_LABEL.in_progress} ({bucketCounts.in_progress})
-                    </TabsTrigger>
-                    <TabsTrigger value="finished">
-                      {FREIGHT_BUCKET_LABEL.finished} ({bucketCounts.finished})
-                    </TabsTrigger>
-                  </TabsList>
-                </Tabs>
+              <CardHeader className="space-y-3 pb-3">
+                <CardTitle>
+                  {bucketFilter === "all" ? "Todos os fretes" : FREIGHT_BUCKET_LABEL[bucketFilter]}{" "}
+                  <span className="font-normal text-muted-foreground">
+                    {filteredFreights.length}
+                  </span>
+                </CardTitle>
+                {/* Com o menu lateral aberto, o submenu de Fretes já faz esse papel. */}
+                {isMobile || menuState === "collapsed" ? (
+                  <Tabs
+                    value={bucketFilter}
+                    onValueChange={(value) =>
+                      void navigate({
+                        to: "/fretes",
+                        search: value === "all" ? {} : { ver: value as FreightBucket },
+                      })
+                    }
+                    className="overflow-x-auto pb-1"
+                  >
+                    <TabsList>
+                      <TabsTrigger value="all">Todos</TabsTrigger>
+                      {Object.entries(FREIGHT_BUCKET_LABEL).map(([value, label]) => (
+                        <TabsTrigger key={value} value={value}>
+                          {label}
+                        </TabsTrigger>
+                      ))}
+                    </TabsList>
+                  </Tabs>
+                ) : null}
               </CardHeader>
-              <CardContent className="space-y-2">
+              <CardContent className="space-y-1 px-3 pb-3">
                 {filteredFreights.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed p-4 text-sm text-muted-foreground">
+                  <div className="px-3 pb-3 text-sm text-muted-foreground">
                     {bucketFilter === "preparation"
                       ? "Nenhuma operação em preparação. Simulações aprovadas pelo Gestor aparecem aqui antes de virar pedido."
                       : "Nenhum frete nesta lista no momento."}
@@ -888,52 +908,50 @@ function FreightsPage() {
                     <button
                       key={freight.id}
                       type="button"
+                      aria-pressed={selectedFreightId === freight.id}
                       onClick={() => setSelectedFreightId(freight.id)}
                       className={cn(
-                        "w-full rounded-2xl border p-3 text-left transition hover:border-primary/60 hover:bg-muted/40",
-                        selectedFreightId === freight.id && "border-primary bg-primary-soft",
-                        preparation && "border-dashed border-warning/50",
+                        "w-full rounded-2xl p-3 text-left hover:bg-muted/60",
+                        selectedFreightId === freight.id && "bg-muted",
                       )}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="truncate font-semibold">{freight.code}</p>
-                          <p className="truncate text-xs text-muted-foreground">
-                            {freight.orderNumber ?? "-"} • {freight.client}
-                          </p>
-                        </div>
+                      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5">
+                        <p className="text-[15px] font-semibold leading-5">{freight.client}</p>
                         <StatusBadge status={getFreightSituationLabel(freight, order)} />
                       </div>
-                      <p className="mt-2 truncate text-xs text-muted-foreground">{freight.route}</p>
+                      <p className="mt-1 text-[13px] text-muted-foreground">{freight.route}</p>
+                      <p className="text-[13px] text-muted-foreground">
+                        {[freight.code, freight.orderNumber].filter(Boolean).join(" · ")}
+                      </p>
                       {preparation ? (
-                        <p className="mt-1 text-[11px] font-medium text-warning">
+                        <p className="mt-1 text-[13px] font-medium text-warning">
                           Gestor aprovou. Falta o pagamento para virar pedido.
                         </p>
                       ) : null}
-                      <div className="mt-2 flex items-center justify-between gap-2 text-xs">
-                        <span className="ml-auto text-right text-muted-foreground">
-                          <span className="block">
-                            {preparation ? "Previsto" : "Contratado"}:{" "}
+                      <p className="mt-1 flex flex-wrap justify-between gap-2 text-[13px] text-muted-foreground">
+                        <span>
+                          {freight.freightValue > 0 ? "Contratado" : "Previsto"}{" "}
+                          <strong className="font-semibold text-foreground">
                             {formatCurrency(
-                              preparation
-                                ? (freight.plannedFreightValue ?? 0)
-                                : freight.freightValue,
+                              freight.freightValue > 0
+                                ? freight.freightValue
+                                : (freight.plannedFreightValue ?? 0),
                             )}
-                          </span>
-                          {selectedFreightId === freight.id ? (
-                            <span className="block text-[11px]">
-                              {status.driverCount.done +
-                                status.vehicleCount.done +
-                                status.operationCount.done}
-                              /
-                              {status.driverCount.total +
-                                status.vehicleCount.total +
-                                status.operationCount.total}{" "}
-                              documentos
-                            </span>
-                          ) : null}
+                          </strong>
                         </span>
-                      </div>
+                        {selectedFreightId === freight.id ? (
+                          <span>
+                            {status.driverCount.done +
+                              status.vehicleCount.done +
+                              status.operationCount.done}
+                            /
+                            {status.driverCount.total +
+                              status.vehicleCount.total +
+                              status.operationCount.total}{" "}
+                            documentos
+                          </span>
+                        ) : null}
+                      </p>
                     </button>
                   );
                 })}
@@ -1109,6 +1127,10 @@ function FreightDetailPanel({
     freight.status === "delivered" ||
     freight.status === "cancelled";
   const preparation = freight.status === "quoted" && !financiallyReleased;
+  const stepsDone = getFreightStepsDone(
+    freight.status,
+    Boolean(freight.orderId) && financiallyReleased,
+  );
   // Após a contratação (hired em diante), quem avança a operação é o motorista.
   const contractedInProgress =
     freight.status === "hired" ||
@@ -1120,7 +1142,7 @@ function FreightDetailPanel({
   return (
     <>
       {preparation ? (
-        <div className="rounded-2xl border border-warning/40 bg-warning-soft p-4 text-sm text-warning">
+        <div className="rounded-[20px] bg-warning-soft p-4 text-sm text-warning">
           <p className="font-semibold">Frete em preparação</p>
           <p className="mt-1 text-warning/90">{getPreparationBlockedReason(freight, order)}</p>
           <p className="mt-2 text-xs text-warning/80">
@@ -1130,15 +1152,14 @@ function FreightDetailPanel({
         </div>
       ) : null}
       <Card className="shadow-card">
-        <CardHeader className="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
+        <CardHeader className="flex flex-col gap-3">
           <div>
-            <CardTitle>
-              {freight.code}
-              <span className="ml-2 text-sm font-normal text-muted-foreground">
-                {freight.orderNumber ?? "-"} • {freight.client}
-              </span>
+            <CardTitle className="text-[22px] leading-7 tracking-[-0.018em]">
+              {freight.route}
             </CardTitle>
-            <p className="mt-1 text-sm text-muted-foreground">{freight.route}</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {[freight.code, freight.orderNumber, freight.client].filter(Boolean).join(" · ")}
+            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge status={getFreightSituationLabel(freight, order)} />
@@ -1169,6 +1190,28 @@ function FreightDetailPanel({
             ) : null}
           </div>
         </CardHeader>
+        <CardContent className="pb-4">
+          <ol className="flex gap-2">
+            {FREIGHT_STEPS.map((step, index) => (
+              <li
+                key={step}
+                className={cn(
+                  "min-w-0 flex-1 text-[13px]",
+                  index < stepsDone ? "font-semibold" : "text-muted-foreground",
+                )}
+              >
+                <span
+                  className={cn(
+                    "mb-2 block h-1 rounded-full",
+                    index < stepsDone ? "bg-chart-1" : "bg-accent",
+                  )}
+                />
+                {step}
+                {index < stepsDone ? <span className="sr-only"> concluído</span> : null}
+              </li>
+            ))}
+          </ol>
+        </CardContent>
         <CardContent className="grid gap-3 md:grid-cols-3">
           <StatusPill
             label="Motorista"
@@ -1190,7 +1233,7 @@ function FreightDetailPanel({
           />
         </CardContent>
         {contractedInProgress ? (
-          <div className="mx-4 mb-4 rounded-xl border border-primary/30 bg-primary-soft p-3 text-sm">
+          <div className="mx-5 mb-5 rounded-2xl bg-primary-soft p-3.5 text-sm">
             <p className="font-medium">Frete contratado — operação com o motorista</p>
             <p className="mt-1 text-muted-foreground">
               A partir daqui, o andamento (carregamento, viagem, entrega) é atualizado pelo
@@ -1558,7 +1601,7 @@ function FreightDetailPanel({
               onOpenProof={onOpenDriverProof}
             />
           </TabsContent>
-          <div className="sticky bottom-4 z-10 mt-4 flex justify-end rounded-2xl border bg-background/95 p-3 shadow-card backdrop-blur">
+          <div className="material sticky bottom-24 z-10 mt-4 flex justify-end rounded-full border border-border p-2 shadow-elevated md:bottom-4">
             <Button onClick={onSaveForm}>
               <Save />
               Salvar todos os dados do frete
@@ -1603,22 +1646,18 @@ function CargoSummaryCard({
       </CardHeader>
       <CardContent className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-3">
-          <div className="rounded-xl border border-primary/20 bg-primary-soft p-3">
-            <p className="text-xs uppercase tracking-wide text-muted-foreground">
-              Valor previsto liberado
-            </p>
+          <div className="rounded-2xl bg-primary-soft p-3.5">
+            <p className="text-xs text-muted-foreground">Valor previsto liberado</p>
             <p className="mt-1 text-lg font-semibold text-primary">
               {formatCurrency(plannedFreightValue)}
             </p>
           </div>
-          <div className="rounded-xl border p-3">
-            <p className="text-xs uppercase tracking-wide text-muted-foreground">
-              Valor contratado
-            </p>
+          <div className="rounded-2xl bg-muted p-3.5">
+            <p className="text-xs text-muted-foreground">Valor contratado</p>
             <p className="mt-1 text-lg font-semibold">{formatCurrency(contractedFreightValue)}</p>
           </div>
-          <div className="rounded-xl border p-3">
-            <p className="text-xs uppercase tracking-wide text-muted-foreground">Saldo previsto</p>
+          <div className="rounded-2xl bg-muted p-3.5">
+            <p className="text-xs text-muted-foreground">Saldo previsto</p>
             <p
               className={cn(
                 "mt-1 text-lg font-semibold",
@@ -1632,7 +1671,7 @@ function CargoSummaryCard({
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {pairs.map(([label, value]) => (
             <div key={label} className="space-y-0.5">
-              <p className="text-xs uppercase tracking-wide text-muted-foreground">{label}</p>
+              <p className="text-xs text-muted-foreground">{label}</p>
               <p className="text-sm font-medium">{value}</p>
             </div>
           ))}
@@ -1688,14 +1727,14 @@ function StatusPill({
 }) {
   const percent = total > 0 ? Math.round((done / total) * 100) : 0;
   return (
-    <div className="rounded-2xl border p-3">
+    <div className="rounded-2xl bg-muted p-3.5">
       <div className="flex items-center justify-between text-sm">
         <span className="font-medium">{label}</span>
         <span className={cn("text-xs", ready ? "text-success" : "text-muted-foreground")}>
           {done}/{total}
         </span>
       </div>
-      <Progress value={percent} className="mt-2 h-1.5" />
+      <Progress value={percent} className="mt-2 h-1.5 bg-card" />
     </div>
   );
 }
@@ -1843,7 +1882,6 @@ function ChecklistRow({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const required = isRequiredForCargo(item, freight.cargoType);
   const done = attached.length > 0;
-  const missing = required && !done;
 
   const handleFile = async (file?: File) => {
     if (!file) return;
@@ -1871,10 +1909,9 @@ function ChecklistRow({
   return (
     <div
       className={cn(
-        "rounded-xl border p-3 transition-colors",
-        done && "border-success/40 bg-success-soft/40",
-        missing && !dragOver && "border-warning/40 bg-warning-soft/30",
-        dragOver && "border-primary bg-primary/5 ring-2 ring-primary/30",
+        "rounded-2xl bg-muted/70 p-3.5 transition-colors",
+        done && "bg-success-soft/50",
+        dragOver && "bg-primary-soft ring-2 ring-ring",
       )}
       onDragOver={(event) => {
         event.preventDefault();
@@ -2059,24 +2096,24 @@ function DeliveryRefusalCard({
       <CardContent className="space-y-4">
         <div className="grid gap-3 text-sm md:grid-cols-2 xl:grid-cols-4">
           <div>
-            <p className="text-xs uppercase text-muted-foreground">Ocorrência</p>
+            <p className="text-xs text-muted-foreground">Ocorrência</p>
             <p className="font-medium">
               {latestRefusal?.occurredAt ? formatDateTime(latestRefusal.occurredAt) : "Registrada"}
             </p>
           </div>
           <div>
-            <p className="text-xs uppercase text-muted-foreground">Recusa</p>
+            <p className="text-xs text-muted-foreground">Recusa</p>
             <p className="font-medium">{scope === "partial" ? "Parcial" : "Total"}</p>
           </div>
           <div className="md:col-span-2">
-            <p className="text-xs uppercase text-muted-foreground">Motivo</p>
+            <p className="text-xs text-muted-foreground">Motivo</p>
             <p className="font-medium">{latestRefusal?.notes || "Não informado"}</p>
           </div>
         </div>
 
         {refusedItems ? (
           <div className="rounded-xl border bg-background/80 p-3 text-sm">
-            <p className="text-xs uppercase text-muted-foreground">Produtos recusados</p>
+            <p className="text-xs text-muted-foreground">Produtos recusados</p>
             <p className="mt-1 whitespace-pre-wrap font-medium">{refusedItems}</p>
           </div>
         ) : null}
@@ -2391,7 +2428,7 @@ function Field({
 }) {
   return (
     <div className={cn("space-y-1", className)}>
-      <Label className="text-xs uppercase tracking-wide text-muted-foreground">{label}</Label>
+      <Label className="text-xs text-muted-foreground">{label}</Label>
       {children}
     </div>
   );
