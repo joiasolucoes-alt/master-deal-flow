@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ensureSupabaseSession, getSupabaseClient } from "@/lib/supabaseClient";
+import { replaceChildRows } from "@/lib/remoteWrites";
 import type { Order } from "@/data/types";
 import {
   orderToRow,
@@ -90,14 +91,12 @@ export function createSupabaseOrderRepository(): OrderRepository {
 
       if (error) throw error;
       const orderUuid = data.id as string;
-      const deleteResult = await client.from("order_items").delete().eq("order_id", orderUuid);
-      if (deleteResult.error) throw deleteResult.error;
-      if (order.products.length > 0) {
-        const insertResult = await client
-          .from("order_items")
-          .insert(order.products.map((product) => productToOrderItemRow(product, orderUuid)));
-        if (insertResult.error) throw insertResult.error;
-      }
+      await replaceChildRows(
+        client,
+        "order_items",
+        { column: "order_id", id: orderUuid },
+        order.products.map((product) => productToOrderItemRow(product, orderUuid)),
+      );
 
       await insertAuditEvent(client, orderUuid, order.id, "saved", {
         number: order.number,

@@ -38,6 +38,7 @@ import type {
   UserStatus,
 } from "@/data/types";
 import { getDataProvider, isSupabaseProvider } from "@/lib/dataProvider";
+import { isRemoteReadStale, markRemoteRead, queueRemoteWrite } from "@/lib/remoteWrites";
 import { getSupabaseClient, getSupabaseConfigStatus } from "@/lib/supabaseClient";
 import { createSupabaseSimulationRepository } from "@/features/simulations/repositories/supabaseSimulationRepository";
 import { createSupabaseOrderRepository } from "@/features/orders/repositories/supabaseOrderRepository";
@@ -958,6 +959,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     let cancelled = false;
     let partialLoadWarningShown = false;
+    let retryId: number | undefined;
     const simulationRepository = createSupabaseSimulationRepository();
     const orderRepository = createSupabaseOrderRepository();
     const catalogRepository = createSupabaseCatalogRepository();
@@ -969,6 +971,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const negotiationRepository = createSupabaseNegotiationRepository();
 
     async function loadRemoteData() {
+      const readMark = markRemoteRead();
       try {
         const [
           remoteSimulations,
@@ -999,6 +1002,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         ] as const);
 
         if (cancelled) return;
+        // Lido antes de uma gravação terminar: aplicar desfaria na tela o que a pessoa acabou de fazer.
+        if (isRemoteReadStale(readMark)) {
+          window.clearTimeout(retryId);
+          retryId = window.setTimeout(() => void loadRemoteData(), 2000);
+          return;
+        }
         const failures: string[] = [];
         const applyResult = <T,>(
           result: PromiseSettledResult<T>,
@@ -1071,6 +1080,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
       window.clearInterval(intervalId);
+      window.clearTimeout(retryId);
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [
@@ -1410,10 +1420,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
 
     const repository = createSupabaseSimulationRepository();
-    void repository.save(simulation).catch((error) => {
-      console.error("Falha ao salvar simulação no Supabase.", error);
-      setLastDataError(error instanceof Error ? error.message : "Falha ao salvar simulação.");
-    });
+    void queueRemoteWrite(`simulation:${simulation.id}`, () => repository.save(simulation)).catch(
+      (error) => {
+        console.error("Falha ao salvar simulação no Supabase.", error);
+        setLastDataError(error instanceof Error ? error.message : "Falha ao salvar simulação.");
+      },
+    );
   };
 
   const addNotification = useCallback(
@@ -1487,7 +1499,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
 
     const repository = createSupabaseOrderRepository();
-    void repository.save(order).catch((error) => {
+    void queueRemoteWrite(`order:${order.id}`, () => repository.save(order)).catch((error) => {
       console.error("Falha ao salvar pedido no Supabase.", error);
       setLastDataError(error instanceof Error ? error.message : "Falha ao salvar pedido.");
     });
@@ -1507,10 +1519,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
 
     const repository = createSupabaseNegotiationWalletRepository();
-    void repository.saveWallet(wallet).catch((error) => {
-      console.error("Falha ao salvar carteira da negociação no Supabase.", error);
-      setLastDataError(error instanceof Error ? error.message : "Falha ao salvar carteira.");
-    });
+    void queueRemoteWrite(`wallet:${wallet.id}`, () => repository.saveWallet(wallet)).catch(
+      (error) => {
+        console.error("Falha ao salvar carteira da negociação no Supabase.", error);
+        setLastDataError(error instanceof Error ? error.message : "Falha ao salvar carteira.");
+      },
+    );
   };
 
   const upsertOpportunityPool = (pool: OpportunityPool) => {
@@ -1527,7 +1541,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
 
     const repository = createSupabaseNegotiationWalletRepository();
-    void repository.savePool(pool).catch((error) => {
+    void queueRemoteWrite(`pool:${pool.id}`, () => repository.savePool(pool)).catch((error) => {
       console.error("Falha ao salvar pool de oportunidades no Supabase.", error);
       setLastDataError(error instanceof Error ? error.message : "Falha ao salvar pool.");
     });
@@ -1650,7 +1664,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
 
     const repository = createSupabaseFinancialRepository();
-    void repository.saveTitle(title).catch((error) => {
+    void queueRemoteWrite(`title:${title.id}`, () => repository.saveTitle(title)).catch((error) => {
       console.error("Falha ao salvar título financeiro no Supabase.", error);
       setLastDataError(error instanceof Error ? error.message : "Falha ao salvar financeiro.");
     });
@@ -1670,7 +1684,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
 
     const repository = createSupabaseRealizedResultRepository();
-    void repository.save(result).catch((error) => {
+    void queueRemoteWrite(`result:${result.id}`, () => repository.save(result)).catch((error) => {
       console.error("Falha ao salvar resultado realizado no Supabase.", error);
       setLastDataError(
         error instanceof Error ? error.message : "Falha ao salvar resultado realizado.",
@@ -1692,10 +1706,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
 
     const repository = createSupabaseFreightRepository();
-    void repository.save(freight).catch((error) => {
-      console.error("Falha ao salvar frete no Supabase.", error);
-      setLastDataError(error instanceof Error ? error.message : "Falha ao salvar frete.");
-    });
+    void queueRemoteWrite(`freight:${freight.id}`, () => repository.save(freight)).catch(
+      (error) => {
+        console.error("Falha ao salvar frete no Supabase.", error);
+        setLastDataError(error instanceof Error ? error.message : "Falha ao salvar frete.");
+      },
+    );
   };
 
   const upsertDelivery = (delivery: DeliveryRecord) => {
@@ -1712,14 +1728,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
 
     const repository = createSupabaseDeliveryRepository();
-    void repository.save(delivery).catch((error) => {
-      console.error("Falha ao salvar entrega no Supabase.", error);
-      setLastDataError(error instanceof Error ? error.message : "Falha ao salvar entrega.");
-    });
+    void queueRemoteWrite(`delivery:${delivery.id}`, () => repository.save(delivery)).catch(
+      (error) => {
+        console.error("Falha ao salvar entrega no Supabase.", error);
+        setLastDataError(error instanceof Error ? error.message : "Falha ao salvar entrega.");
+      },
+    );
   };
 
   const saveCatalogWithSupabase = <T,>(
     label: string,
+    id: string,
     action: () => Promise<T>,
     success?: (value: T) => void,
   ) => {
@@ -1732,9 +1751,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    void action()
+    void queueRemoteWrite(`${label}:${id}`, action)
       .then((value) => {
-        success?.(value);
+        if (value !== undefined) success?.(value);
         setLastDataError(null);
       })
       .catch((error) => {
@@ -1746,7 +1765,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const upsertClient = (client: Client) => {
     upsertClientStore(client);
     const repository = createSupabaseCatalogRepository();
-    saveCatalogWithSupabase("cliente", () => repository.saveClient(client), upsertClientStore);
+    saveCatalogWithSupabase(
+      "cliente",
+      client.id,
+      () => repository.saveClient(client),
+      upsertClientStore,
+    );
   };
 
   const upsertSupplier = (supplier: Supplier) => {
@@ -1754,6 +1778,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const repository = createSupabaseCatalogRepository();
     saveCatalogWithSupabase(
       "fornecedor",
+      supplier.id,
       () => repository.saveSupplier(supplier),
       upsertSupplierStore,
     );
@@ -1762,7 +1787,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const upsertProduct = (product: Product) => {
     upsertProductStore(product);
     const repository = createSupabaseCatalogRepository();
-    saveCatalogWithSupabase("produto", () => repository.saveProduct(product), upsertProductStore);
+    saveCatalogWithSupabase(
+      "produto",
+      product.id,
+      () => repository.saveProduct(product),
+      upsertProductStore,
+    );
   };
 
   const value = useMemo<AppContextValue>(

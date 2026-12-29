@@ -11,6 +11,7 @@ import {
   type SimulationRepository,
   type SimulationRow,
 } from "@/features/simulations/repositories/simulationRepository";
+import { replaceChildRows } from "@/lib/remoteWrites";
 import { getSimulationTotals } from "@/lib/calculations";
 import { normalizeRole } from "@/lib/permissions";
 import { isSimulationAdjustmentRequested } from "@/lib/simulationStatus";
@@ -211,22 +212,19 @@ export function createSupabaseSimulationRepository(): SimulationRepository {
   };
 }
 
-async function replaceChildren(
+function replaceChildren(
   client: SupabaseClient,
   table: string,
   simulationUuid: string,
   rows: Record<string, unknown>[],
 ) {
-  const deleteResult = await client.from(table).delete().eq("simulation_id", simulationUuid);
-  if (deleteResult.error) throw deleteResult.error;
-  if (rows.length === 0) return;
-
-  const conflictTarget =
-    table === "simulation_installments"
-      ? "simulation_id,installment_number"
-      : "simulation_id,external_id";
-  const upsertResult = await client.from(table).upsert(rows, { onConflict: conflictTarget });
-  if (upsertResult.error) throw upsertResult.error;
+  return replaceChildRows(
+    client,
+    table,
+    { column: "simulation_id", id: simulationUuid },
+    rows,
+    table === "simulation_installments" ? "installment_number" : "external_id",
+  );
 }
 
 function withUniqueExternalIds(rows: Record<string, unknown>[]) {

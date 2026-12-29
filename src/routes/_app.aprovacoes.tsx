@@ -36,6 +36,7 @@ import {
 } from "@/features/approvals/approvalFlow";
 import { createSupabaseApprovalRepository } from "@/features/approvals/repositories/supabaseApprovalRepository";
 import { createSupabaseSimulationRepository } from "@/features/simulations/repositories/supabaseSimulationRepository";
+import { isRemoteReadStale, markRemoteRead, queueRemoteWrite } from "@/lib/remoteWrites";
 import { getSupabaseConfigStatus } from "@/lib/supabaseClient";
 import { isSupabaseProvider } from "@/lib/dataProvider";
 import { isSimulationAdjustmentRequested } from "@/lib/simulationStatus";
@@ -71,16 +72,12 @@ function saveApprovalDecision(payload: {
   }
 
   const repository = createSupabaseApprovalRepository();
-  void repository
-    .save({
-      id: `apr-${payload.simulationId}-${payload.stage}`,
-      ...payload,
-      decidedAt: new Date().toISOString(),
-    })
-    .catch((error) => {
-      console.error("Falha ao salvar decisão de aprovação no Supabase.", error);
-      toast.error("Falha ao salvar decisão no Supabase. Fluxo local preservado.");
-    });
+  const id = `apr-${payload.simulationId}-${payload.stage}`;
+  const decidedAt = new Date().toISOString();
+  void queueRemoteWrite(id, () => repository.save({ id, ...payload, decidedAt })).catch((error) => {
+    console.error("Falha ao salvar decisão de aprovação no Supabase.", error);
+    toast.error("Falha ao salvar decisão no Supabase. Fluxo local preservado.");
+  });
 }
 
 function ApprovalsPage() {
@@ -113,9 +110,11 @@ function ApprovalsPage() {
     const repository = createSupabaseSimulationRepository();
 
     async function loadLatestSimulations() {
+      const readMark = markRemoteRead();
       try {
         const remoteSimulations = await repository.list();
-        if (!cancelled) setSimulationsRef.current(remoteSimulations);
+        if (!cancelled && !isRemoteReadStale(readMark))
+          setSimulationsRef.current(remoteSimulations);
       } catch (error) {
         console.error("Falha ao atualizar fila de aprovações pelo Supabase.", error);
       }

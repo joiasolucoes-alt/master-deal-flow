@@ -278,6 +278,35 @@ try {
   assert.match(registry.validateRegistryEntry({ ...driver, id: "2" }, [driver]), /Já existe/);
   assert.match(registry.validateRegistryEntry({ ...driver, document: "" }, []), /CPF válido/);
 
+  // Gravação em fila: a última sempre vence, e leitura feita durante ela não vale.
+  const remote = await load("/src/lib/remoteWrites.ts");
+  const written = [];
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  const readMark = remote.markRemoteRead();
+  const writeA = remote.queueRemoteWrite("sim:1", async () => {
+    await gate;
+    written.push("a");
+  });
+  await new Promise((resolve) => setTimeout(resolve)); // a primeira já está gravando
+  const writeB = remote.queueRemoteWrite("sim:1", async () => written.push("b"));
+  const writeC = remote.queueRemoteWrite("sim:1", async () => written.push("c"));
+  const other = remote.queueRemoteWrite("sim:2", async () => written.push("outra"));
+  await other;
+  assert.ok(remote.isRemoteReadStale(remote.markRemoteRead()), "há gravação pendente");
+  release();
+  await Promise.all([writeA, writeB, writeC]);
+  assert.deepEqual(written, ["outra", "a", "c"]);
+  assert.ok(remote.isRemoteReadStale(readMark), "leitura começou antes da gravação");
+  assert.ok(!remote.isRemoteReadStale(remote.markRemoteRead()), "leitura nova é válida");
+  await assert.rejects(
+    remote.queueRemoteWrite("sim:1", async () => {
+      throw new Error("falhou");
+    }),
+  );
+  await remote.queueRemoteWrite("sim:1", async () => written.push("d"));
+  assert.equal(written.at(-1), "d", "falha anterior não trava a fila");
+
   console.log("Testes das regras no código real passaram.");
 } finally {
   await server.close();
