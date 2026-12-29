@@ -204,6 +204,32 @@ export function getSimulationTotals(simulation: SimulationCalculationInput): Sim
   };
 }
 
+export interface InvoicePassThrough {
+  /** Valor da NF acima do custo da mercadoria. */
+  total: number;
+  /** A comissão já é paga dentro desse valor, sem conta a pagar própria. */
+  commissionIncluded: boolean;
+}
+
+/**
+ * Repasse da NF (bloco DIVISÃO da planilha): o que as linhas digitadas de mercadoria
+ * somam acima do custo dos produtos é comissão + parte do lucro, não é custo. No modo
+ * automático só a mercadoria vira conta a pagar, então não há repasse.
+ */
+export function getInvoicePassThrough(simulation: SimulationCalculationInput): InvoicePassThrough {
+  if (simulation.financial?.invoiceMode === "auto") return { total: 0, commissionIncluded: false };
+  const totals = getSimulationTotals(simulation);
+  const goodsTotal = (simulation.purchaseItems ?? [])
+    .filter((item) => item.type === "Mercadoria" || item.type === "Complemento")
+    .reduce((sum, item) => sum + item.value, 0);
+  const total = Math.max(0, Math.round((goodsTotal - totals.merchandiseCost) * 100) / 100);
+  const bases = getExpenseBases(totals);
+  const commission = simulation.expenseItems
+    .filter((item) => item.type === "Comissão")
+    .reduce((sum, item) => sum + getExpenseTotal(item, bases), 0);
+  return { total, commissionIncluded: commission > 0 && total + 0.01 >= commission };
+}
+
 export function getSimulationCostImpact(simulation: SimulationCalculationInput) {
   const totals = getSimulationTotals(simulation);
   const totalExpenses = totals.expenses || 1;

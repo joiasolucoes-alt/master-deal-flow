@@ -6,7 +6,13 @@ import type {
   RealizedResultRecord,
   Simulation,
 } from "@/data/types";
-import { getExpenseBases, getExpenseTotal, getSimulationTotals } from "@/lib/calculations";
+import { isGoodsPayableTitle } from "@/features/finance/financialTitleHelpers";
+import {
+  getExpenseBases,
+  getExpenseTotal,
+  getInvoicePassThrough,
+  getSimulationTotals,
+} from "@/lib/calculations";
 
 const DEFAULT_COMMISSION_PERCENT = 2.5;
 
@@ -55,6 +61,10 @@ export interface RealizedOrderResult {
   costPaidTotal: number;
   freightContractedTotal: number;
   freightPaidTotal: number;
+  /** Pago na NF acima do custo da mercadoria: comissão + parte do lucro, fora dos custos. */
+  invoicePassThroughPaid: number;
+  /** Comissão paga dentro da NF: não é cobrada de novo. */
+  commissionIncludedInInvoice: boolean;
   commissionPercent: number;
   commissionTotal: number;
   realizedProfit: number;
@@ -167,6 +177,7 @@ export function createClosedRealizedResultRecord(
   closedBy = "Sistema",
 ): RealizedResultRecord {
   const now = new Date().toISOString();
+  const paidInInvoice = result.commissionIncludedInInvoice;
   return {
     id: `realized-${result.orderId}`,
     orderId: result.orderId,
@@ -191,14 +202,14 @@ export function createClosedRealizedResultRecord(
     paymentProgress: result.paymentProgress,
     deliveryCompleted: result.deliveryCompleted,
     financialCompleted: result.financialCompleted,
-    commissionApprovalStatus: "pending",
-    commissionApprovedBy: undefined,
-    commissionApprovedAt: undefined,
-    commissionNotes: "",
-    commissionPaymentStatus: "pending",
-    commissionPaidBy: undefined,
-    commissionPaidAt: undefined,
-    commissionPaymentNotes: "",
+    commissionApprovalStatus: paidInInvoice ? "approved" : "pending",
+    commissionApprovedBy: paidInInvoice ? closedBy : undefined,
+    commissionApprovedAt: paidInInvoice ? now : undefined,
+    commissionNotes: paidInInvoice ? "Comissão paga dentro da NF." : "",
+    commissionPaymentStatus: paidInInvoice ? "paid" : "pending",
+    commissionPaidBy: paidInInvoice ? closedBy : undefined,
+    commissionPaidAt: paidInInvoice ? now : undefined,
+    commissionPaymentNotes: paidInInvoice ? "Comissão paga dentro da NF." : "",
     closedAt: now,
     reopenedAt: undefined,
     reopenedBy: undefined,
@@ -301,9 +312,23 @@ function buildRealizedResult({
     Math.min(title.paidAmount, title.amount),
   );
   const payableBookedTotal = sumBy(payables, (title) => title.amount);
+  const payablePaidTotal = sumBy(payables, (title) => Math.min(title.paidAmount, title.amount));
+  const goodsPayables = payables.filter(isGoodsPayableTitle);
+  const goodsBookedTotal = sumBy(goodsPayables, (title) => title.amount);
+  const goodsPaidTotal = sumBy(goodsPayables, (title) => Math.min(title.paidAmount, title.amount));
+  const plannedPassThrough = simulation ? getInvoicePassThrough(simulation) : undefined;
+  // O repasse da NF já está no lucro e na comissão; contá-lo como custo o descontaria
+  // duas vezes. O que passar do planejado continua custo, e a mercadoria é paga primeiro.
+  const passThroughBooked = Math.min(plannedPassThrough?.total ?? 0, goodsBookedTotal);
+  const passThroughPaid = Math.max(0, goodsPaidTotal - (goodsBookedTotal - passThroughBooked));
+  const commissionIncludedInInvoice = Boolean(
+    plannedPassThrough?.commissionIncluded && passThroughBooked >= plannedPassThrough.total - 0.01,
+  );
   const costBookedTotal =
-    payableBookedTotal > 0 ? payableBookedTotal : goodsCostTotal + freightCostTotal;
-  const costPaidTotal = sumBy(payables, (title) => Math.min(title.paidAmount, title.amount));
+    payableBookedTotal > 0
+      ? payableBookedTotal - passThroughBooked
+      : goodsCostTotal + freightCostTotal;
+  const costPaidTotal = payablePaidTotal - passThroughPaid;
   const commissionPercent = getCommissionPercent(simulation);
   const commissionTotal = roundCurrency(realizedRevenueTotal * (commissionPercent / 100));
   const realizedProfit = roundCurrency(realizedRevenueTotal - costPaidTotal - commissionTotal);
@@ -321,8 +346,9 @@ function buildRealizedResult({
     realizedRevenueTotal > 0 ? (realizedProfit / realizedRevenueTotal) * 100 : 0;
   const billingProgress =
     receivableAmount > 0 ? (realizedRevenueTotal / receivableAmount) * 100 : 0;
+  // O andamento dos pagamentos considera tudo que sai do caixa, inclusive o repasse.
   const paymentProgress =
-    costBookedTotal > 0 ? (Math.min(costPaidTotal, costBookedTotal) / costBookedTotal) * 100 : 0;
+    payableBookedTotal > 0 ? (payablePaidTotal / payableBookedTotal) * 100 : 0;
   const deliveryCompleted =
     order.status === "Entregue" || deliveries.some((delivery) => delivery.status === "delivered");
   const financialCompleted = billingProgress >= 99.99 && paymentProgress >= 99.99;
@@ -342,13 +368,17 @@ function buildRealizedResult({
     costPaidTotal: roundCurrency(costPaidTotal),
     freightContractedTotal: roundCurrency(freightCostTotal),
     freightPaidTotal: roundCurrency(freightPaidTotal),
+    invoicePassThroughPaid: roundCurrency(passThroughPaid),
+    commissionIncludedInInvoice,
     commissionPercent,
     commissionTotal,
     realizedProfit,
     projectedNetResult,
     predictedMarginPercent,
     realizedMarginPercent,
-    marginDeltaPercent: realizedMarginPercent - predictedMarginPercent,
+    // Centavos de arredondamento não são diferença: sem isto a tela mostra "-0,00%".
+    marginDeltaPercent:
+      Math.round((realizedMarginPercent - predictedMarginPercent) * 100) / 100 || 0,
     billingProgress: Math.min(100, billingProgress),
     paymentProgress: Math.min(100, paymentProgress),
     deliveryCompleted,
