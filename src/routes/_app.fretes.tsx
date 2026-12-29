@@ -268,9 +268,12 @@ function FreightsPage() {
   const [documentsError, setDocumentsError] = useState<string | null>(null);
   const [driverAccess, setDriverAccess] = useState<DriverAccessSummary | null>(null);
   const [driverAccessLoading, setDriverAccessLoading] = useState(false);
-  const [generatedDriverAccess, setGeneratedDriverAccess] = useState<GeneratedDriverAccess | null>(
-    null,
-  );
+  // Guarda de qual frete é o acesso: o PIN de um não pode aparecer na tela de outro.
+  const [generatedAccess, setGeneratedAccess] = useState<
+    (GeneratedDriverAccess & { freightId: string }) | null
+  >(null);
+  const generatedDriverAccess =
+    generatedAccess && generatedAccess.freightId === selectedFreightId ? generatedAccess : null;
   const selectedFreightRef = useRef<FreightRecord | null>(selectedFreight ?? null);
 
   useEffect(() => {
@@ -281,9 +284,9 @@ function FreightsPage() {
     if (!silent) setDriverAccessLoading(true);
     try {
       const summary = await fetchDriverAccessSummary(freight);
-      setDriverAccess(summary);
+      if (selectedFreightRef.current?.id === freight.id) setDriverAccess(summary);
     } catch {
-      if (!silent) setDriverAccess(null);
+      if (!silent && selectedFreightRef.current?.id === freight.id) setDriverAccess(null);
     } finally {
       if (!silent) setDriverAccessLoading(false);
     }
@@ -294,10 +297,11 @@ function FreightsPage() {
     setDocumentsError(null);
     try {
       const nextDocuments = await listFreightDocuments(freightId);
-      setDocuments(nextDocuments);
+      if (selectedFreightRef.current?.id === freightId) setDocuments(nextDocuments);
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Não foi possível carregar os documentos.";
+      if (selectedFreightRef.current?.id !== freightId) return;
       setDocumentsError(message);
       setDocuments([]);
     } finally {
@@ -327,10 +331,12 @@ function FreightsPage() {
       setDocuments([]);
       setDocumentsError(null);
       setDriverAccess(null);
-      setGeneratedDriverAccess(null);
+      setGeneratedAccess(null);
       return;
     }
 
+    setDocuments([]);
+    setDriverAccess(null);
     void refreshFreightDocuments(selectedFreight.id);
     void refreshDriverAccess(selectedFreight);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -529,7 +535,7 @@ function FreightsPage() {
     if (driverAccess?.status === "active") {
       try {
         await revokeDriverAccessLink(selectedFreight);
-        setGeneratedDriverAccess(null);
+        setGeneratedAccess(null);
       } catch {
         toast.error("Não foi possível revogar o link do motorista. O frete não foi cancelado.");
         return;
@@ -723,7 +729,9 @@ function FreightsPage() {
   }) => {
     if (!selectedFreight) return;
     const document = await saveFreightDocument({ freight: selectedFreight, type, file, notes });
-    setDocuments((current) => [document, ...current.filter((item) => item.id !== document.id)]);
+    if (selectedFreightRef.current?.id === selectedFreight.id) {
+      setDocuments((current) => [document, ...current.filter((item) => item.id !== document.id)]);
+    }
     toast.success("Documento do frete anexado.");
   };
 
@@ -762,7 +770,7 @@ function FreightsPage() {
 
     try {
       const access = await createDriverAccessLink(selectedFreight);
-      setGeneratedDriverAccess(access);
+      setGeneratedAccess({ ...access, freightId: selectedFreight.id });
       await refreshDriverAccess(selectedFreight);
       toast.success("Acesso do motorista gerado. Copie o link e o PIN.");
     } catch (error) {
@@ -776,7 +784,7 @@ function FreightsPage() {
     if (!selectedFreight) return;
     try {
       await revokeDriverAccessLink(selectedFreight);
-      setGeneratedDriverAccess(null);
+      setGeneratedAccess(null);
       await refreshDriverAccess(selectedFreight);
       toast.success("Acesso do motorista revogado.");
     } catch (error) {
