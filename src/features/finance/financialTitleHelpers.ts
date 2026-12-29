@@ -198,7 +198,7 @@ export function createPreOrderPayableTitlesFromSimulation(
 ) {
   const titles: FinancialTitle[] = [];
   const purchaseItems = getInvoicePurchaseItems(simulation);
-  const baseDueDate = addDays(simulation.deliveryDate || simulation.createdAt, -1);
+  const baseDueDate = getPreOrderDueDate(simulation, -1, now);
 
   if (purchaseItems.length > 0) {
     purchaseItems.forEach((item, index) => {
@@ -525,7 +525,7 @@ function createExpensePayables(simulation: Simulation, order: Order, now: Date) 
 function createSimulationExpensePayables(simulation: Simulation, now: Date) {
   const totals = getSimulationTotals(simulation);
   const bases = getExpenseBases(totals);
-  const baseDueDate = addDays(simulation.deliveryDate || simulation.createdAt, -1);
+  const baseDueDate = getPreOrderDueDate(simulation, -1, now);
   const { commissionIncluded } = getInvoicePassThrough(simulation);
 
   return simulation.expenseItems
@@ -541,7 +541,8 @@ function createSimulationExpensePayables(simulation: Simulation, now: Date) {
         titleNumber: `${simulation.number}-PAG-${suffix}`,
         payee: getExpensePayee(expense),
         amount,
-        dueDate: expense.type === "Comissão" ? addDays(simulation.deliveryDate, 30) : baseDueDate,
+        dueDate:
+          expense.type === "Comissão" ? getPreOrderDueDate(simulation, 30, now) : baseDueDate,
         notes: `${expense.type} previsto na proposta antes da confirmação do pedido.`,
         kind: expense.type === "Comissão" ? "commission" : "expense",
         now,
@@ -594,6 +595,18 @@ function getExpenseDueDays(expense: ExpenseItem) {
   if (expense.type === "Comissão") return 30;
   if (expense.type === "Financeiro") return 28;
   return 7;
+}
+
+/**
+ * Vencimento contado da entrega prevista. A conta só nasce quando a proposta é aprovada;
+ * se a data contada já passou, vence no próprio dia em vez de nascer vencida.
+ */
+function getPreOrderDueDate(simulation: Simulation, days: number, now: Date) {
+  const today = startOfDay(now);
+  const planned = startOfDay(
+    new Date(addDays(simulation.deliveryDate || simulation.createdAt, days)),
+  );
+  return (planned < today ? today : planned).toISOString();
 }
 
 function addDays(baseDate: string, days: number) {
