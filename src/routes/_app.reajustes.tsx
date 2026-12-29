@@ -12,6 +12,7 @@ import { useAppContext } from "@/features/app/app-context";
 import { createSupabaseSimulationRepository } from "@/features/simulations/repositories/supabaseSimulationRepository";
 import type { Simulation } from "@/data/types";
 import { getSimulationTotals } from "@/lib/calculations";
+import { isRemoteReadStale, markRemoteRead } from "@/lib/remoteWrites";
 import { getSupabaseConfigStatus } from "@/lib/supabaseClient";
 import { isSupabaseProvider } from "@/lib/dataProvider";
 import { formatCurrency, formatDate, formatPercent } from "@/lib/format";
@@ -48,11 +49,12 @@ function AdjustmentsPage() {
     const repository = createSupabaseSimulationRepository();
 
     async function loadAdjustments() {
+      const readMark = markRemoteRead();
       try {
         const adjustments = repository.listAdjustments
           ? await repository.listAdjustments(auth.user)
           : [];
-        if (cancelled) return;
+        if (cancelled || isRemoteReadStale(readMark)) return;
         setRemoteAdjustments(adjustments);
         setSimulationsRef.current(mergeSimulations(simulationsRef.current, adjustments));
       } catch (error) {

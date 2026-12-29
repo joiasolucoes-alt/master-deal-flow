@@ -104,6 +104,7 @@ import {
 } from "@/lib/permissions";
 import { matchesUserIdentity } from "@/lib/userIdentity";
 import { filterSimulationsForUser } from "@/lib/visibility";
+import { isRemoteReadStale, markRemoteRead, queueRemoteWrite } from "@/lib/remoteWrites";
 import { getSupabaseConfigStatus } from "@/lib/supabaseClient";
 import { isSupabaseProvider } from "@/lib/dataProvider";
 import {
@@ -419,14 +420,12 @@ function saveApprovalRecordWhenEnabled(payload: {
   }
 
   const repository = createSupabaseApprovalRepository();
-  void repository
-    .save({
-      ...payload,
-      decidedAt: new Date().toISOString(),
-    })
-    .catch((error) => {
+  const decidedAt = new Date().toISOString();
+  void queueRemoteWrite(payload.id, () => repository.save({ ...payload, decidedAt })).catch(
+    (error) => {
       console.warn("Simulação salva, mas a fila auxiliar de aprovação não foi registrada.", error);
-    });
+    },
+  );
 }
 
 function SimulationDetailPage() {
@@ -509,9 +508,10 @@ function SimulationDetailPage() {
     const repository = createSupabaseSimulationRepository();
 
     async function loadLatestSimulation() {
+      const readMark = markRemoteRead();
       try {
         const latest = await repository.getById(id);
-        if (!cancelled) setRemoteSimulation(latest);
+        if (!cancelled && !isRemoteReadStale(readMark)) setRemoteSimulation(latest);
       } catch (error) {
         console.error("Falha ao carregar simulação atualizada no Supabase.", error);
       }

@@ -278,6 +278,50 @@ try {
   assert.match(registry.validateRegistryEntry({ ...driver, id: "2" }, [driver]), /Já existe/);
   assert.match(registry.validateRegistryEntry({ ...driver, document: "" }, []), /CPF válido/);
 
+  // Gravação em fila: a última sempre vence, e leitura feita durante ela não vale.
+  const remote = await load("/src/lib/remoteWrites.ts");
+  const written = [];
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  const readMark = remote.markRemoteRead();
+  const writeA = remote.queueRemoteWrite("sim:1", async () => {
+    await gate;
+    written.push("a");
+  });
+  await new Promise((resolve) => setTimeout(resolve)); // a primeira já está gravando
+  const writeB = remote.queueRemoteWrite("sim:1", async () => written.push("b"));
+  const writeC = remote.queueRemoteWrite("sim:1", async () => written.push("c"));
+  const other = remote.queueRemoteWrite("sim:2", async () => written.push("outra"));
+  await other;
+  assert.ok(remote.isRemoteReadStale(remote.markRemoteRead()), "há gravação pendente");
+  release();
+  await Promise.all([writeA, writeB, writeC]);
+  assert.deepEqual(written, ["outra", "a", "c"]);
+  assert.ok(remote.isRemoteReadStale(readMark), "leitura começou antes da gravação");
+  assert.ok(!remote.isRemoteReadStale(remote.markRemoteRead()), "leitura nova é válida");
+  await assert.rejects(
+    remote.queueRemoteWrite("sim:1", async () => {
+      throw new Error("falhou");
+    }),
+  );
+  await remote.queueRemoteWrite("sim:1", async () => written.push("d"));
+  assert.equal(written.at(-1), "d", "falha anterior não trava a fila");
+
+  // Vencimento só com a data (como volta do banco): vence hoje ainda não é vencido.
+  const dueTitle = { amount: 100, paidAmount: 0, status: "open", dueDate: "2026-12-29" };
+  assert.equal(finance.getFinancialTitleStatus(dueTitle, new Date("2026-12-29T15:00:00")), "open");
+  assert.equal(
+    finance.getFinancialTitleStatus(dueTitle, new Date("2026-12-30T08:00:00")),
+    "overdue",
+  );
+
+  // A previsão de entrega continua no mesmo dia depois de salva como data e hora.
+  const forecast = freight.createFreightFromSimulation({
+    ...simulationsSeed[0],
+    deliveryDate: "2026-12-29",
+  }).expectedDeliveryDate;
+  assert.equal(new Date(forecast).getDate(), 29);
+
   console.log("Testes das regras no código real passaram.");
 } finally {
   await server.close();
