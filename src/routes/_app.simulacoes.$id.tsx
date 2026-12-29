@@ -75,6 +75,7 @@ import type {
 import {
   getExpenseBases,
   getExpenseTotal,
+  getInvoicePassThrough,
   getInvoicePrice,
   getProductCostTotal,
   getProductSaleTotal,
@@ -1881,6 +1882,7 @@ function PurchaseStep({
   const totals = getSimulationTotals(draft);
   const isAuto = draft.financial.invoiceMode === "auto";
   const manualTotal = draft.purchaseItems.reduce((sum, item) => sum + item.value, 0);
+  const passThrough = getInvoicePassThrough(draft);
 
   function withComputedAllocation(items: PurchaseItem[]) {
     const total = items.reduce((sum, item) => sum + item.value, 0);
@@ -2082,6 +2084,15 @@ function PurchaseStep({
               Valor total da NF: {formatCurrency(totals.purchaseTotal)}
             </p>
           </div>
+          {passThrough.total > 0 ? (
+            <p className="text-sm text-muted-foreground">
+              {formatCurrency(passThrough.total)} acima do custo da mercadoria.{" "}
+              {passThrough.commissionIncluded
+                ? "A comissão sai de dentro desse valor e não gera outra conta a pagar."
+                : "Esse valor não cobre a comissão, que terá conta a pagar própria."}{" "}
+              Não reduz o lucro da simulação.
+            </p>
+          ) : null}
         </>
       )}
     </div>

@@ -8,7 +8,12 @@ import type {
   PurchaseItem,
   Simulation,
 } from "@/data/types";
-import { getExpenseBases, getExpenseTotal, getSimulationTotals } from "@/lib/calculations";
+import {
+  getExpenseBases,
+  getExpenseTotal,
+  getInvoicePassThrough,
+  getSimulationTotals,
+} from "@/lib/calculations";
 
 const DEFAULT_DUE_DAYS = 28;
 
@@ -180,6 +185,11 @@ function getInvoicePurchaseItems(simulation: Simulation) {
  */
 export function isNegotiationPaymentTitle(title: FinancialTitle) {
   return /^prepay-.*-(goods|purchase-\d+-.*)$/.test(title.id);
+}
+
+/** Pagamento ao fornecedor pelas linhas da NF: mercadoria e complemento. */
+export function isGoodsPayableTitle(title: FinancialTitle) {
+  return /^(prepay|pay)-.*-(goods|purchase-\d+-(MERCADORIA|COMPLEMENTO))$/.test(title.id);
 }
 
 export function createPreOrderPayableTitlesFromSimulation(
@@ -488,9 +498,12 @@ function createPurchasePayableTitle(
 function createExpensePayables(simulation: Simulation, order: Order, now: Date) {
   const totals = getSimulationTotals(simulation);
   const bases = getExpenseBases(totals);
+  const { commissionIncluded } = getInvoicePassThrough(simulation);
 
   return simulation.expenseItems
     .map((expense, index) => {
+      // Já paga dentro da NF: uma conta própria cobraria a comissão de novo.
+      if (commissionIncluded && expense.type === "Comissão") return null;
       const amount = roundCurrency(getExpenseTotal(expense, bases));
       if (amount <= 0) return null;
       const suffix = normalizeExpenseSuffix(expense, index);
@@ -513,9 +526,12 @@ function createSimulationExpensePayables(simulation: Simulation, now: Date) {
   const totals = getSimulationTotals(simulation);
   const bases = getExpenseBases(totals);
   const baseDueDate = addDays(simulation.deliveryDate || simulation.createdAt, -1);
+  const { commissionIncluded } = getInvoicePassThrough(simulation);
 
   return simulation.expenseItems
     .map((expense, index) => {
+      // Já paga dentro da NF: uma conta própria cobraria a comissão de novo.
+      if (commissionIncluded && expense.type === "Comissão") return null;
       const amount = roundCurrency(getExpenseTotal(expense, bases));
       if (amount <= 0) return null;
       const suffix = normalizeExpenseSuffix(expense, index);

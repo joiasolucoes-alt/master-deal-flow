@@ -231,12 +231,35 @@ function ReportsPage() {
       }
 
       upsertRealizedResult(createClosedRealizedResultRecord(result, auth.user?.name));
+      if (result.commissionIncludedInInvoice) {
+        // Contas de comissão criadas antes desta regra cobrariam o mesmo valor de novo.
+        financialTitles
+          .filter(
+            (title) =>
+              title.orderId === result.orderId &&
+              isCommissionPayable(title) &&
+              title.paidAmount <= 0 &&
+              title.status !== "cancelled",
+          )
+          .forEach((title) =>
+            upsertFinancialTitle({
+              ...title,
+              status: "cancelled",
+              notes: `${title.notes} Cancelada: comissão paga dentro da NF.`.trim(),
+            }),
+          );
+        setCommissionStageFilter("paid");
+        toast.success(
+          `Resultado do pedido ${result.orderNumber} fechado. A comissão já foi paga dentro da NF.`,
+        );
+        return;
+      }
       setCommissionStageFilter("awaiting_approval");
       toast.success(
         `Resultado do pedido ${result.orderNumber} fechado. Comissão enviada para aprovação.`,
       );
     },
-    [auth.user?.name, canCloseResults, upsertRealizedResult],
+    [auth.user?.name, canCloseResults, financialTitles, upsertFinancialTitle, upsertRealizedResult],
   );
   const handleApproveCommission = useCallback(
     (result: RealizedOrderResult) => {
@@ -321,7 +344,11 @@ function ReportsPage() {
         toast.error("Resultado ainda não está fechado.");
         return;
       }
-      if (closedResult.commissionPaymentStatus === "paid") {
+      // Paga dentro da NF não teve pagamento próprio, então reabrir não perde nada.
+      const paidInInvoice = realizedResults.some(
+        (result) => result.orderId === closedResult.orderId && result.commissionIncludedInInvoice,
+      );
+      if (closedResult.commissionPaymentStatus === "paid" && !paidInInvoice) {
         toast.error("Resultado com comissão já paga não pode ser reaberto nesta etapa.");
         return;
       }
@@ -337,7 +364,7 @@ function ReportsPage() {
       );
       toast.success(`Resultado do pedido ${closedResult.orderNumber} reaberto.`);
     },
-    [auth.user?.name, canCloseResults, upsertRealizedResult],
+    [auth.user?.name, canCloseResults, realizedResults, upsertRealizedResult],
   );
   const realizedColumns = useMemo<DataColumn<RealizedOrderResult>[]>(
     () => [
@@ -461,7 +488,11 @@ function ReportsPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={!canCloseResults || closedResult?.commissionPaymentStatus === "paid"}
+                  disabled={
+                    !canCloseResults ||
+                    (closedResult?.commissionPaymentStatus === "paid" &&
+                      !result.commissionIncludedInInvoice)
+                  }
                   onClick={() => handleReopenResult(closedResult)}
                 >
                   <RotateCcw />
@@ -1017,6 +1048,16 @@ function RealizedResultDetail({
               O frete pago aparece dentro dos custos financeiros; o contratado também é mostrado
               separadamente abaixo para conferência.
             </p>
+            {result.invoicePassThroughPaid > 0 ? (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Outros {formatCurrency(result.invoicePassThroughPaid)} foram pagos na NF acima do
+                custo da mercadoria (
+                {result.commissionIncludedInInvoice
+                  ? "comissão e parte do lucro"
+                  : "parte do lucro"}
+                ). Não são custo, por isso não entram nesta conta.
+              </p>
+            ) : null}
           </div>
         </section>
 
@@ -1114,7 +1155,7 @@ function RealizedResultDetail({
             id="comissao-title"
             icon={BadgeDollarSign}
             title="Comissão"
-            description={`${formatPercent(result.commissionPercent, 2)} sobre o valor recebido`}
+            description={`${formatPercent(result.commissionPercent, 2)} sobre o valor recebido${result.commissionIncludedInInvoice ? " • paga dentro da NF" : ""}`}
           />
           <div className="grid gap-3 border-y border-border py-4 sm:grid-cols-3">
             <ResultMetric label="Valor calculado" value={result.commissionTotal} />

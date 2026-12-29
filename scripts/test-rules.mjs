@@ -259,6 +259,77 @@ try {
   assert.equal(realized.financialCompleted, true, "financeiro quitado sem pagar a comissão");
   near(realized.costPaidTotal, 245419.2 + 2000 + 5146.865 + 1029.373 + 3861.0432, "custo pago");
 
+  // NF digitada à mão, como na planilha: o que passa do custo é comissão + metade do lucro.
+  const line = (id, value, type = "Mercadoria") => ({
+    id,
+    type,
+    document: "",
+    supplier: "Fornecedor",
+    value,
+    allocationPercent: 0,
+  });
+  const splitWith = (...purchaseItems) => ({
+    ...sample,
+    purchaseItems,
+    financial: { ...sample.financial, invoiceMode: "manual" },
+  });
+  const realize = (simulation, change = (title) => title) => {
+    const titles = finance
+      .linkSimulationTitlesToOrder(
+        simulation,
+        order,
+        finance.createPreOrderPayableTitlesFromSimulation(simulation),
+      )
+      .map((title) => ({ ...title, paidAmount: title.amount, status: "paid" }))
+      .map(change);
+    const received = {
+      ...result.titles[0],
+      amount: order.totalValue,
+      paidAmount: order.totalValue,
+      status: "paid",
+    };
+    return results.buildRealizedResults({
+      orders: [{ ...result.order, status: "Entregue" }],
+      simulations: [simulation],
+      financialTitles: [...titles, received],
+      freights: [],
+      deliveries: [],
+    })[0];
+  };
+  const split = splitWith(line("a", 245419.2), line("b", 11924.05));
+  const splitPayables = finance.createPreOrderPayableTitlesFromSimulation(split);
+  assert.equal(splitPayables.filter(results.isCommissionPayable).length, 0, "comissão já na NF");
+  assert.equal(finance.getRequiredPayablesForSimulation(splitPayables, split.id).length, 2);
+  const splitResult = realize(split);
+  near(splitResult.realizedProfit, 12816.54, "lucro realizado igual ao da planilha", 0.02);
+  near(splitResult.marginDeltaPercent, 0, "margem realizada igual à prevista", 0.001);
+  near(splitResult.invoicePassThroughPaid, 11924.05, "repasse da NF");
+  assert.equal(splitResult.commissionIncludedInInvoice, true);
+  const closedSplit = results.createClosedRealizedResultRecord(splitResult, "u");
+  assert.equal(closedSplit.commissionPaymentStatus, "paid");
+  assert.equal(results.getOperationClosureState(splitResult, closedSplit).isClosed, true);
+  const unpaidPart = realize(split, (title) =>
+    title.amount === 11924.05 ? { ...title, paidAmount: 0, status: "open" } : title,
+  );
+  assert.equal(unpaidPart.financialCompleted, false, "repasse em aberto segura o fechamento");
+  near(unpaidPart.realizedProfit, 12816.54, "repasse em aberto não muda o lucro", 0.02);
+  const overrun = realize(split, (title) =>
+    title.amount === 245419.2 ? { ...title, amount: 246419.2, paidAmount: 246419.2 } : title,
+  );
+  near(overrun.realizedProfit, 11816.54, "mercadoria mais cara continua custo", 0.02);
+
+  // Sem folga para a comissão, ela segue com conta própria.
+  const small = splitWith(line("a", 245419.2), line("b", 1000));
+  assert.equal(realize(small).commissionIncludedInInvoice, false);
+  assert.equal(
+    finance.createPreOrderPayableTitlesFromSimulation(small).filter(results.isCommissionPayable)
+      .length,
+    1,
+  );
+  // Seguro e impostos digitados são custo de verdade.
+  const insured = splitWith(line("a", 245419.2), line("b", 11924.05, "Seguro"));
+  assert.equal(realize(insured).invoicePassThroughPaid, 0);
+
   // Máscaras e cadastros do frete.
   assert.equal(masks.maskCpf("529abc982247250000"), "529.982.247-25");
   assert.equal(masks.isValidCpf("529.982.247-25"), true);
