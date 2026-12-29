@@ -93,7 +93,8 @@ const POOL_SELECT = `
   *,
   opportunity_pool_entries(*)
 `;
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+// Aceita qualquer uuid do Postgres: o id da organização (1111…) não segue as versões 1 a 5.
+const UUID_PATTERN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function requireClient(): SupabaseClient {
   const client = getSupabaseClient();
