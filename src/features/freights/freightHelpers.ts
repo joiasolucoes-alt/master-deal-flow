@@ -1,3 +1,4 @@
+import { parseISO } from "date-fns";
 import type { FreightRecord, FreightStatus, Order, Simulation } from "@/data/types";
 import { getFreightReleaseStatusLabel } from "@/features/finance/financialTitleHelpers";
 import { getSimulationTotals } from "@/lib/calculations";
@@ -36,7 +37,7 @@ export function createFreightFromOrder(order: Order): FreightRecord {
     weight: units > 0 ? `${units.toLocaleString("pt-BR")} un` : "A definir",
     status,
     pickupDate: new Date().toISOString(),
-    expectedDeliveryDate: order.expectedDelivery,
+    expectedDeliveryDate: toTimestamp(order.expectedDelivery),
     owner: order.owner,
     unit: order.unit,
     notes: "Frete gerado a partir do pedido.",
@@ -64,7 +65,7 @@ export function createFreightFromSimulation(simulation: Simulation): FreightReco
     weight: units > 0 ? `${units.toLocaleString("pt-BR")} un` : "A definir",
     status: "quoted",
     pickupDate: new Date().toISOString(),
-    expectedDeliveryDate: simulation.deliveryDate,
+    expectedDeliveryDate: toTimestamp(simulation.deliveryDate),
     owner: simulation.owner,
     unit: simulation.unit,
     notes: `Operação futura gerada a partir da proposta aprovada. Tipo de carga: ${simulation.loadMode ?? "não informado"}. Aguardando pagamento e validação comercial.`,
@@ -78,7 +79,7 @@ export function linkFreightToConfirmedOrder(freight: FreightRecord, order: Order
     orderId: order.id,
     orderNumber: order.number,
     route: `${order.origin} → ${order.destination}`,
-    expectedDeliveryDate: order.expectedDelivery,
+    expectedDeliveryDate: toTimestamp(order.expectedDelivery),
     notes: freight.notes.includes(order.number)
       ? freight.notes
       : `${freight.notes} Vinculado ao pedido confirmado ${order.number}.`,
@@ -217,4 +218,10 @@ function upsertTimeline(order: Order, freight: FreightRecord) {
       completed: freight.status !== "quoted" && freight.status !== "cancelled",
     },
   ];
+}
+
+/** A coluna guarda data e hora: só a data viraria meia-noite UTC, 21h do dia anterior no Brasil. */
+function toTimestamp(value: string) {
+  const date = parseISO(value);
+  return Number.isNaN(date.getTime()) ? value : date.toISOString();
 }

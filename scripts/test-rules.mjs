@@ -315,6 +315,13 @@ try {
     "overdue",
   );
 
+  // A previsão de entrega continua no mesmo dia depois de salva como data e hora.
+  const forecast = freight.createFreightFromSimulation({
+    ...simulationsSeed[0],
+    deliveryDate: "2026-12-29",
+  }).expectedDeliveryDate;
+  assert.equal(new Date(forecast).getDate(), 29);
+
   console.log("Testes das regras no código real passaram.");
 } finally {
   await server.close();
