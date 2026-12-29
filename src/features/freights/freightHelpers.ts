@@ -1,4 +1,6 @@
 import type { FreightRecord, FreightStatus, Order, Simulation } from "@/data/types";
+import { getFreightReleaseStatusLabel } from "@/features/finance/financialTitleHelpers";
+import { getSimulationTotals } from "@/lib/calculations";
 
 const FREIGHT_PROGRESS_BY_STATUS: Record<FreightStatus, number> = {
   quoted: 0,
@@ -85,7 +87,7 @@ export function linkFreightToConfirmedOrder(freight: FreightRecord, order: Order
 
 export function getFreightStatusLabel(status: FreightStatus) {
   const labels: Record<FreightStatus, string> = {
-    quoted: "Liberado para contratação",
+    quoted: "A contratar",
     hired: "Aguardando carregamento",
     loading: "Em carregamento",
     in_route: "Em rota",
@@ -115,6 +117,16 @@ export function getNextFreightStatus(status: FreightStatus): FreightStatus {
     cancelled: "cancelled",
   };
   return next[status];
+}
+
+/**
+ * Situação do frete numa única frase. "Liberado" só aparece quando o pedido existe
+ * e já foi faturado; antes disso mostra o que falta acontecer.
+ */
+export function getFreightSituationLabel(freight: FreightRecord, order: Order | undefined) {
+  if (freight.status !== "quoted") return getFreightStatusLabel(freight.status);
+  if (!freight.orderId || !order) return "Aguardando pagamento";
+  return getFreightReleaseStatusLabel(order);
 }
 
 export function updateOrderFromFreight(order: Order, freight: FreightRecord): Order {
@@ -150,10 +162,7 @@ function getPlannedFreightValue(simulation: Simulation) {
   const freightExpense = simulation.expenseItems.find((expense) => expense.type === "Frete");
   if (!freightExpense) return 0;
   if (freightExpense.calculationType === "fixed") return freightExpense.value;
-  const revenue = simulation.products.reduce(
-    (sum, product) => sum + (product.saleTotal ?? product.quantityTotal * product.saleUnit),
-    0,
-  );
+  const { revenue } = getSimulationTotals(simulation);
   return Math.round(((revenue * freightExpense.value) / 100) * 100) / 100;
 }
 
@@ -189,10 +198,8 @@ function getOrderStatusFromFreight(order: Order, freight: FreightRecord): Order[
   if (freight.status === "in_route") return "Em rota";
   if (freight.status === "loading") return "Em carregamento";
   if (freight.status === "hired") return "Aguardando carregamento";
-  if (order.status === "Aguardando faturamento" || order.status === "Em faturamento") {
-    return order.status;
-  }
-  return order.status === "Frete liberado" ? "Frete liberado" : "Aguardando frete";
+  // Salvar dados de um frete ainda não contratado não muda a etapa do pedido.
+  return order.status;
 }
 
 function upsertTimeline(order: Order, freight: FreightRecord) {

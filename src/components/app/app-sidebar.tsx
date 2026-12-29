@@ -23,6 +23,9 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
   useSidebar,
 } from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
@@ -75,8 +78,26 @@ const navigation: Array<{
   { title: "Configurações", to: "/configuracoes", icon: Settings, permission: "settings:manage" },
 ] as const;
 
+const freightSubmenu: Array<{
+  title: string;
+  ver?: "preparation" | "released" | "in_progress" | "finished" | "carrier" | "driver" | "vehicle";
+  permission: Permission;
+}> = [
+  { title: "Todos", permission: "freights:view" },
+  { title: "Preparação", ver: "preparation", permission: "freights:view" },
+  { title: "Liberados", ver: "released", permission: "freights:view" },
+  { title: "Em andamento", ver: "in_progress", permission: "freights:view" },
+  { title: "Finalizados", ver: "finished", permission: "freights:view" },
+  { title: "Transportadoras", ver: "carrier", permission: "freights:operate" },
+  { title: "Motoristas", ver: "driver", permission: "freights:operate" },
+  { title: "Veículos", ver: "vehicle", permission: "freights:operate" },
+];
+
 export function AppSidebar() {
   const currentPath = useRouterState({ select: (state) => state.location.pathname });
+  const currentView = useRouterState({
+    select: (state) => (state.location.search as { ver?: string }).ver,
+  });
   const { auth } = useAppContext();
   const { state, toggleSidebar } = useSidebar();
   const collapsed = state === "collapsed";
@@ -129,6 +150,21 @@ export function AppSidebar() {
                     <span>{item.title}</span>
                   </Link>
                 </SidebarMenuButton>
+                {item.to === "/fretes" && active ? (
+                  <SidebarMenuSub>
+                    {freightSubmenu
+                      .filter((entry) => hasPermission(auth.user, entry.permission))
+                      .map((entry) => (
+                        <SidebarMenuSubItem key={entry.title}>
+                          <SidebarMenuSubButton asChild isActive={currentView === entry.ver}>
+                            <Link to="/fretes" search={entry.ver ? { ver: entry.ver } : {}}>
+                              <span>{entry.title}</span>
+                            </Link>
+                          </SidebarMenuSubButton>
+                        </SidebarMenuSubItem>
+                      ))}
+                  </SidebarMenuSub>
+                ) : null}
               </SidebarMenuItem>
             );
           })}

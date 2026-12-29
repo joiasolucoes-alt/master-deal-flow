@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import {
   ArrowRight,
   CheckCircle2,
@@ -23,6 +23,24 @@ import { StatusBadge } from "@/components/app/status-badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { CurrencyInput } from "@/components/app/currency-input";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
@@ -47,6 +65,7 @@ import type {
 } from "@/data/types";
 import {
   createFreightFromOrder,
+  getFreightSituationLabel,
   getFreightStatusLabel,
   getNextFreightStatus,
   updateOrderFromFreight,
@@ -90,7 +109,6 @@ import {
   FREIGHT_BUCKET_LABEL,
   getFreightBucket,
   getPreparationBlockedReason,
-  getPreparationStageLabel,
   isPreparationFreight,
   type FreightBucket,
 } from "@/features/freights/freightPreparation";
@@ -104,12 +122,47 @@ import {
 import {
   buildFreightPayableTitle,
   buildFreightPayableTitleId,
-  getFreightReleaseStatusLabel,
+  getStatusLabel,
   isOrderFinanciallyReleased,
+  isPlannedFreightPayable,
 } from "@/features/finance/financialTitleHelpers";
+import {
+  isValidCnpj,
+  isValidCpf,
+  isValidPlate,
+  maskCpf,
+  maskCpfOrCnpj,
+  maskPhone,
+  maskPlate,
+  onlyDigits,
+} from "@/lib/masks";
 import { cn } from "@/lib/utils";
+import {
+  createRegistryEntry,
+  REGISTRY_LABEL,
+  useFreightRegistry,
+  validateRegistryEntry,
+  type RegistryEntry,
+  type RegistryKind,
+} from "@/features/freights/freightRegistry";
+import { FreightRegistryPanel } from "@/features/freights/freight-registry-panel";
+
+const FREIGHT_VIEWS = [
+  "preparation",
+  "released",
+  "in_progress",
+  "finished",
+  "carrier",
+  "driver",
+  "vehicle",
+] as const;
+type FreightView = (typeof FREIGHT_VIEWS)[number];
 
 export const Route = createFileRoute("/_app/fretes")({
+  validateSearch: (search: Record<string, unknown>): { ver?: FreightView } => {
+    const ver = FREIGHT_VIEWS.find((view) => view === search.ver);
+    return ver ? { ver } : {};
+  },
   component: FreightsPage,
 });
 
@@ -126,7 +179,7 @@ type FreightFormState = {
   anttRegistration: string;
   cargoType: FreightCargoType;
   route: string;
-  freightValue: string;
+  freightValue: number;
   pickupDate: string;
   expectedDeliveryDate: string;
   freightPaymentDueDate: string;
@@ -152,7 +205,13 @@ function FreightsPage() {
   // Financeiro tem apenas visualização.
   const canOperate = canOperateFreight(auth.user);
   const [selectedFreightId, setSelectedFreightId] = useState<string | null>(null);
-  const [bucketFilter, setBucketFilter] = useState<FreightBucket | "all">("all");
+  const { ver } = Route.useSearch();
+  const navigate = useNavigate();
+  const registry = useFreightRegistry();
+  const registryKind = canOperate && isRegistryKind(ver) ? ver : null;
+  const bucketFilter: FreightBucket | "all" = ver && !isRegistryKind(ver) ? ver : "all";
+  const [newFreightOpen, setNewFreightOpen] = useState(false);
+  const [cancelFreightOpen, setCancelFreightOpen] = useState(false);
   const visibleOrders = useMemo(() => filterOrdersForUser(orders, auth.user), [auth.user, orders]);
   const visibleFreights = useMemo(
     () => filterFreightsForUser(freights, orders, auth.user),
@@ -165,10 +224,10 @@ function FreightsPage() {
     const map = new Map<string, FreightBucket>();
     visibleFreights.forEach((freight) => {
       const order = orders.find((item) => item.id === freight.orderId);
-      map.set(freight.id, getFreightBucket(freight, order, financialTitles));
+      map.set(freight.id, getFreightBucket(freight, order));
     });
     return map;
-  }, [visibleFreights, orders, financialTitles]);
+  }, [visibleFreights, orders]);
   const bucketCounts = useMemo(() => {
     const counts: Record<FreightBucket, number> = {
       preparation: 0,
@@ -189,8 +248,11 @@ function FreightsPage() {
     [bucketFilter, visibleFreights, bucketByFreightId],
   );
   const total = visibleFreights.length;
+  const activeCount = total - bucketCounts.finished;
   const transit = visibleFreights.filter((f) => f.status === "in_route").length;
-  const value = visibleFreights.reduce((s, f) => s + f.freightValue, 0);
+  const value = visibleFreights
+    .filter((f) => f.status !== "cancelled")
+    .reduce((s, f) => s + f.freightValue, 0);
   const selectedFreight = visibleFreights.find((freight) => freight.id === selectedFreightId);
   const selectedOrder = orders.find((order) => order.id === selectedFreight?.orderId);
   // Resumo da carga (§11): produtos/QTD.(CX) vêm do pedido vinculado ou, na
@@ -297,13 +359,12 @@ function FreightsPage() {
     };
   }, [refreshDriverAccess, selectedFreightId]);
 
-  // Auto-gera o registro de frete para pedidos JÁ LIBERADOS que ainda não têm frete,
-  // para que apareçam na tela sem depender do botão "Gerar". Restrito a pedidos
-  // liberados (não gera para pedidos apenas confirmados, que ainda dependem do financeiro).
+  // Pedido já faturado que ainda não tem frete ganha o registro automaticamente.
   useEffect(() => {
     const released = visibleOrders.filter(
       (order) =>
-        (order.status === "Frete liberado" || order.status === "Aguardando frete") &&
+        order.status === "Frete liberado" &&
+        isOrderFinanciallyReleased(order) &&
         !freights.some((freight) => freight.orderId === order.id),
     );
     released.forEach((order) => upsertFreight(createFreightFromOrder(order)));
@@ -321,9 +382,22 @@ function FreightsPage() {
         (title) =>
           title.id === (freight.freightPaymentTitleId || buildFreightPayableTitleId(freight)),
       );
-      const nextTitle = buildFreightPayableTitle(freight, order, existing);
+      const nextTitle = buildFreightPayableTitle(
+        freight,
+        order,
+        existing?.status === "cancelled" ? { ...existing, status: "open" } : existing,
+      );
       if (!nextTitle) return;
       upsertFinancialTitle(nextTitle);
+      financialTitles
+        .filter((title) => isPlannedFreightPayable(title, order))
+        .forEach((title) =>
+          upsertFinancialTitle({
+            ...title,
+            status: "cancelled",
+            notes: `${title.notes} Substituído pelo frete contratado ${freight.code}.`.trim(),
+          }),
+        );
       if (freight.freightPaymentTitleId !== nextTitle.id) {
         upsertFreight({ ...freight, freightPaymentTitleId: nextTitle.id });
       }
@@ -337,8 +411,8 @@ function FreightsPage() {
       return;
     }
     const order = orders.find((item) => item.id === freight.orderId);
-    if (!isOrderFinanciallyReleased(order, financialTitles)) {
-      toast.warning("Frete ainda em preparação (pedido não confirmado). Aguarde a liberação.");
+    if (!isOrderFinanciallyReleased(order)) {
+      toast.warning(getPreparationBlockedReason(freight, order));
       return;
     }
 
@@ -377,6 +451,8 @@ function FreightsPage() {
     upsertFreight(nextFreight);
 
     if (order) upsertOrder(updateOrderFromFreight(order, nextFreight));
+    // Valor preenchido antes de existir o pedido: vincula a conta a pagar agora.
+    if (nextStatus === "hired") syncFreightPayableTitle(nextFreight, order);
 
     // §7/§15/§16 — Contratação do frete (quoted → hired): "Frete contratado",
     // notifica Comercial e Financeiro e registra auditoria.
@@ -423,12 +499,114 @@ function FreightsPage() {
     toast.success(`Frete atualizado para ${getFreightStatusLabel(nextStatus)}.`);
   };
 
-  const updateForm = (key: keyof FreightFormState, value: string) => {
-    setForm((current) => ({ ...current, [key]: value }));
+  const updateForm = (patch: Partial<FreightFormState>) => {
+    setForm((current) => ({ ...current, ...patch }));
+  };
+
+  // O frete reserva: o original foi cancelado ou a carga vai em mais de um veículo.
+  const handleCreateFreight = (order: Order) => {
+    const orderFreights = freights.filter((freight) => freight.orderId === order.id);
+    const sequence = orderFreights.length + 1;
+    const base = createFreightFromOrder(order);
+    const freight: FreightRecord = {
+      ...base,
+      id: `${base.id}-${Date.now()}`,
+      code: sequence > 1 ? `${base.code}-${sequence}` : base.code,
+      status: "quoted",
+      deliveredAt: undefined,
+      plannedFreightValue: 0,
+      notes: `Frete criado manualmente para o pedido ${order.number}.`,
+    };
+    upsertFreight(freight);
+    setNewFreightOpen(false);
+    setSelectedFreightId(freight.id);
+    void navigate({ to: "/fretes", search: {} });
+    toast.success(`Frete ${freight.code} criado.`);
+  };
+
+  const handleCancelFreight = async () => {
+    if (!selectedFreight) return;
+    if (driverAccess?.status === "active") {
+      try {
+        await revokeDriverAccessLink(selectedFreight);
+        setGeneratedDriverAccess(null);
+      } catch {
+        toast.error("Não foi possível revogar o link do motorista. O frete não foi cancelado.");
+        return;
+      }
+    }
+    upsertFreight({ ...selectedFreight, status: "cancelled" });
+
+    const title = financialTitles.find(
+      (item) =>
+        item.id ===
+        (selectedFreight.freightPaymentTitleId || buildFreightPayableTitleId(selectedFreight)),
+    );
+    if (title && title.paidAmount === 0) upsertFinancialTitle({ ...title, status: "cancelled" });
+    const wallet = negotiationWallets.find((item) => item.orderId === selectedFreight.orderId);
+    if (wallet) {
+      upsertNegotiationWallet(reverseEntriesByReference(wallet, selectedFreight.id, auth.user));
+    }
+    if (selectedOrder?.status === "Aguardando carregamento") {
+      upsertOrder({
+        ...selectedOrder,
+        status: "Frete liberado",
+        logisticsStatus: "Frete cancelado. Aguardando nova contratação.",
+      });
+    }
+    setCancelFreightOpen(false);
+    toast.success(
+      title && title.paidAmount > 0
+        ? "Frete cancelado. Já existe pagamento ao transportador: trate o valor no Financeiro."
+        : "Frete cancelado.",
+    );
+  };
+
+  const handleReopenFreight = () => {
+    if (!selectedFreight) return;
+    upsertFreight({ ...selectedFreight, status: "quoted" });
+    toast.success("Frete reaberto. Salve os dados para gerar a conta a pagar de novo.");
+  };
+
+  const handleSaveToRegistry = async (kind: RegistryKind) => {
+    const draft: RegistryEntry =
+      kind === "carrier"
+        ? { ...createRegistryEntry(kind), name: form.carrierName, document: form.carrierDocument }
+        : kind === "driver"
+          ? {
+              ...createRegistryEntry(kind),
+              name: form.driverName,
+              document: form.driverCpf,
+              phone: form.driverPhone,
+              employmentType: form.driverEmploymentType || undefined,
+            }
+          : {
+              ...createRegistryEntry(kind),
+              name: form.vehicleDescription,
+              plate: form.vehiclePlate,
+              trailerPlate: form.trailerPlate,
+              antt: form.anttRegistration,
+            };
+    const message = validateRegistryEntry(draft, registry.entries);
+    if (message) {
+      toast.error(message);
+      return;
+    }
+    try {
+      await registry.save({ ...draft, name: draft.name.trim() });
+      toast.success("Cadastro salvo para os próximos fretes.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível salvar.");
+    }
   };
 
   const handleSaveFreightDetails = () => {
     if (!selectedFreight) return;
+    const formError = validateFreightForm(form);
+    if (formError) {
+      toast.error(formError);
+      return;
+    }
 
     const nextFreight: FreightRecord = {
       ...selectedFreight,
@@ -444,7 +622,7 @@ function FreightsPage() {
       anttRegistration: form.anttRegistration.trim() || undefined,
       cargoType: form.cargoType,
       route: form.route.trim() || selectedFreight.route,
-      freightValue: parseDecimalInput(form.freightValue),
+      freightValue: form.freightValue,
       pickupDate: fromDateTimeInput(form.pickupDate, selectedFreight.pickupDate),
       expectedDeliveryDate: fromDateTimeInput(
         form.expectedDeliveryDate,
@@ -571,8 +749,8 @@ function FreightsPage() {
       return;
     }
     const order = orders.find((item) => item.id === selectedFreight.orderId);
-    if (!isOrderFinanciallyReleased(order, financialTitles)) {
-      toast.warning("Operação em preparação. Aguarde o pedido ser confirmado.");
+    if (!isOrderFinanciallyReleased(order)) {
+      toast.warning(getPreparationBlockedReason(selectedFreight, order));
       return;
     }
     if (checklistStatus && !checklistStatus.canReleaseDriver) {
@@ -618,165 +796,236 @@ function FreightsPage() {
     }
   };
 
+  const ordersForNewFreight = visibleOrders.filter(
+    (order) =>
+      isOrderFinanciallyReleased(order) &&
+      (order.status === "Frete liberado" || order.status === "Aguardando carregamento"),
+  );
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Fretes"
         description="Contratação, checklist de documentos e rastreamento de fretes."
+        action={
+          canOperate && !registryKind ? (
+            <Button onClick={() => setNewFreightOpen(true)}>
+              <Plus />
+              Novo frete
+            </Button>
+          ) : null
+        }
       />
-      <div className="grid gap-4 md:grid-cols-3">
-        <StatCard label="Fretes ativos" value={String(total)} icon={Truck} tone="info" />
-        <StatCard label="Em rota" value={String(transit)} icon={MapPin} tone="warning" />
-        <StatCard
-          label="Valor contratado"
-          value={formatCurrency(value)}
-          icon={Truck}
-          tone="success"
-        />
-      </div>
+      {registryKind ? (
+        <FreightRegistryPanel key={registryKind} kind={registryKind} registry={registry} />
+      ) : (
+        <>
+          <div className="grid gap-4 md:grid-cols-3">
+            <StatCard label="Fretes ativos" value={String(activeCount)} icon={Truck} tone="info" />
+            <StatCard label="Em rota" value={String(transit)} icon={MapPin} tone="warning" />
+            <StatCard
+              label="Valor contratado"
+              value={formatCurrency(value)}
+              icon={Truck}
+              tone="success"
+            />
+          </div>
 
-      <div className="grid gap-4 lg:grid-cols-[380px_1fr]">
-        <Card className="shadow-card">
-          <CardHeader className="space-y-3">
-            <CardTitle className="text-base">Painel de fretes</CardTitle>
-            <Tabs
-              value={bucketFilter}
-              onValueChange={(value) => setBucketFilter(value as FreightBucket | "all")}
-            >
-              <TabsList className="h-auto w-full flex-wrap justify-start gap-1">
-                <TabsTrigger value="all">Todos ({total})</TabsTrigger>
-                <TabsTrigger value="preparation">
-                  {FREIGHT_BUCKET_LABEL.preparation} ({bucketCounts.preparation})
-                </TabsTrigger>
-                <TabsTrigger value="released">
-                  {FREIGHT_BUCKET_LABEL.released} ({bucketCounts.released})
-                </TabsTrigger>
-                <TabsTrigger value="in_progress">
-                  {FREIGHT_BUCKET_LABEL.in_progress} ({bucketCounts.in_progress})
-                </TabsTrigger>
-                <TabsTrigger value="finished">
-                  {FREIGHT_BUCKET_LABEL.finished} ({bucketCounts.finished})
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {filteredFreights.length === 0 ? (
-              <div className="rounded-2xl border border-dashed p-4 text-sm text-muted-foreground">
-                {bucketFilter === "preparation"
-                  ? "Nenhuma operação em preparação. Simulações aprovadas pelo Gestor aparecem aqui antes de virar pedido."
-                  : "Nenhum frete nesta lista no momento."}
-              </div>
-            ) : null}
-            {filteredFreights.map((freight) => {
-              const order = orders.find((item) => item.id === freight.orderId);
-              const status = getChecklistStatus(
-                freight,
-                selectedFreightId === freight.id ? documents : [],
-              );
-              const preparation = isPreparationFreight(freight);
-              const releaseLabel = preparation
-                ? getPreparationStageLabel(freight, order)
-                : getFreightReleaseStatusLabel(order, financialTitles);
-              return (
-                <button
-                  key={freight.id}
-                  type="button"
-                  onClick={() => setSelectedFreightId(freight.id)}
-                  className={cn(
-                    "w-full rounded-2xl border p-3 text-left transition hover:border-primary/60 hover:bg-muted/40",
-                    selectedFreightId === freight.id && "border-primary bg-primary-soft",
-                    preparation && "border-dashed border-warning/50",
-                  )}
+          <div className="grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)] xl:grid-cols-[380px_minmax(0,1fr)]">
+            <Card className="shadow-card">
+              <CardHeader className="space-y-3">
+                <CardTitle className="text-base">Painel de fretes</CardTitle>
+                <Tabs
+                  value={bucketFilter}
+                  onValueChange={(value) =>
+                    void navigate({
+                      to: "/fretes",
+                      search: value === "all" ? {} : { ver: value as FreightBucket },
+                    })
+                  }
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="truncate font-semibold">{freight.code}</p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {freight.orderNumber ?? "-"} • {freight.client}
-                      </p>
-                    </div>
-                    <StatusBadge status={getFreightStatusLabel(freight.status)} />
+                  <TabsList className="h-auto w-full flex-wrap justify-start gap-1">
+                    <TabsTrigger value="all">Todos ({total})</TabsTrigger>
+                    <TabsTrigger value="preparation">
+                      {FREIGHT_BUCKET_LABEL.preparation} ({bucketCounts.preparation})
+                    </TabsTrigger>
+                    <TabsTrigger value="released">
+                      {FREIGHT_BUCKET_LABEL.released} ({bucketCounts.released})
+                    </TabsTrigger>
+                    <TabsTrigger value="in_progress">
+                      {FREIGHT_BUCKET_LABEL.in_progress} ({bucketCounts.in_progress})
+                    </TabsTrigger>
+                    <TabsTrigger value="finished">
+                      {FREIGHT_BUCKET_LABEL.finished} ({bucketCounts.finished})
+                    </TabsTrigger>
+                  </TabsList>
+                </Tabs>
+              </CardHeader>
+              <CardContent className="space-y-2">
+                {filteredFreights.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed p-4 text-sm text-muted-foreground">
+                    {bucketFilter === "preparation"
+                      ? "Nenhuma operação em preparação. Simulações aprovadas pelo Gestor aparecem aqui antes de virar pedido."
+                      : "Nenhum frete nesta lista no momento."}
                   </div>
-                  <p className="mt-2 truncate text-xs text-muted-foreground">{freight.route}</p>
-                  {preparation ? (
-                    <p className="mt-1 text-[11px] font-medium text-warning">
-                      Ainda não virou pedido • bloqueada para execução
-                    </p>
-                  ) : null}
-                  <div className="mt-2 flex items-center justify-between gap-2 text-xs">
-                    <Badge
-                      variant="outline"
+                ) : null}
+                {filteredFreights.map((freight) => {
+                  const order = orders.find((item) => item.id === freight.orderId);
+                  const status = getChecklistStatus(
+                    freight,
+                    selectedFreightId === freight.id ? documents : [],
+                  );
+                  const preparation = isPreparationFreight(freight);
+                  return (
+                    <button
+                      key={freight.id}
+                      type="button"
+                      onClick={() => setSelectedFreightId(freight.id)}
                       className={cn(
-                        "rounded-full",
-                        preparation && "border-warning/40 text-warning",
+                        "w-full rounded-2xl border p-3 text-left transition hover:border-primary/60 hover:bg-muted/40",
+                        selectedFreightId === freight.id && "border-primary bg-primary-soft",
+                        preparation && "border-dashed border-warning/50",
                       )}
                     >
-                      {releaseLabel}
-                    </Badge>
-                    <span className="text-right text-muted-foreground">
-                      <span className="block">
-                        {preparation ? "Previsto" : "Contratado"}:{" "}
-                        {formatCurrency(
-                          preparation ? (freight.plannedFreightValue ?? 0) : freight.freightValue,
-                        )}
-                      </span>
-                      {selectedFreightId === freight.id ? (
-                        <span className="block text-[11px]">
-                          {status.driverCount.done +
-                            status.vehicleCount.done +
-                            status.operationCount.done}
-                          /
-                          {status.driverCount.total +
-                            status.vehicleCount.total +
-                            status.operationCount.total}{" "}
-                          documentos
-                        </span>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold">{freight.code}</p>
+                          <p className="truncate text-xs text-muted-foreground">
+                            {freight.orderNumber ?? "-"} • {freight.client}
+                          </p>
+                        </div>
+                        <StatusBadge status={getFreightSituationLabel(freight, order)} />
+                      </div>
+                      <p className="mt-2 truncate text-xs text-muted-foreground">{freight.route}</p>
+                      {preparation ? (
+                        <p className="mt-1 text-[11px] font-medium text-warning">
+                          Gestor aprovou. Falta o pagamento para virar pedido.
+                        </p>
                       ) : null}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </CardContent>
-        </Card>
-
-        <div className="space-y-4">
-          {!selectedFreight ? (
-            <Card className="shadow-card">
-              <CardContent className="flex min-h-[320px] items-center justify-center p-6 text-sm text-muted-foreground">
-                Selecione um frete à esquerda para ver dados, checklist e ações.
+                      <div className="mt-2 flex items-center justify-between gap-2 text-xs">
+                        <span className="ml-auto text-right text-muted-foreground">
+                          <span className="block">
+                            {preparation ? "Previsto" : "Contratado"}:{" "}
+                            {formatCurrency(
+                              preparation
+                                ? (freight.plannedFreightValue ?? 0)
+                                : freight.freightValue,
+                            )}
+                          </span>
+                          {selectedFreightId === freight.id ? (
+                            <span className="block text-[11px]">
+                              {status.driverCount.done +
+                                status.vehicleCount.done +
+                                status.operationCount.done}
+                              /
+                              {status.driverCount.total +
+                                status.vehicleCount.total +
+                                status.operationCount.total}{" "}
+                              documentos
+                            </span>
+                          ) : null}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
               </CardContent>
             </Card>
-          ) : (
-            <FreightDetailPanel
-              freight={selectedFreight}
-              order={selectedOrder}
-              financialTitles={financialTitles}
-              canOperate={canOperate}
-              cargoProducts={cargoProducts}
-              cargoSupplier={cargoSupplier}
-              form={form}
-              onChangeForm={updateForm}
-              onSaveForm={handleSaveFreightDetails}
-              documents={documents}
-              documentsLoading={documentsLoading}
-              documentsError={documentsError}
-              checklist={checklistStatus}
-              onUploadDocument={handleUploadFreightDocument}
-              onOpenDocument={handleOpenFreightDocument}
-              onAdvance={handleAdvanceFreight}
-              driverAccess={driverAccess}
-              driverAccessLoading={driverAccessLoading}
-              generatedDriverAccess={generatedDriverAccess}
-              onGenerateDriverAccess={handleGenerateDriverAccess}
-              onRevokeDriverAccess={handleRevokeDriverAccess}
-              onOpenDriverProof={handleOpenDriverProof}
-              onResolveRefusal={handleResolveDeliveryRefusal}
-            />
-          )}
-        </div>
-      </div>
+
+            <div className="space-y-4">
+              {!selectedFreight ? (
+                <Card className="shadow-card">
+                  <CardContent className="flex min-h-[320px] items-center justify-center p-6 text-sm text-muted-foreground">
+                    Selecione um frete à esquerda para ver dados, checklist e ações.
+                  </CardContent>
+                </Card>
+              ) : (
+                <FreightDetailPanel
+                  freight={selectedFreight}
+                  order={selectedOrder}
+                  financialTitles={financialTitles}
+                  canOperate={canOperate}
+                  cargoProducts={cargoProducts}
+                  cargoSupplier={cargoSupplier}
+                  form={form}
+                  onChangeForm={updateForm}
+                  registry={registry.entries}
+                  onSaveToRegistry={(kind) => void handleSaveToRegistry(kind)}
+                  onCancelFreight={() => setCancelFreightOpen(true)}
+                  onReopenFreight={handleReopenFreight}
+                  onSaveForm={handleSaveFreightDetails}
+                  documents={documents}
+                  documentsLoading={documentsLoading}
+                  documentsError={documentsError}
+                  checklist={checklistStatus}
+                  onUploadDocument={handleUploadFreightDocument}
+                  onOpenDocument={handleOpenFreightDocument}
+                  onAdvance={handleAdvanceFreight}
+                  driverAccess={driverAccess}
+                  driverAccessLoading={driverAccessLoading}
+                  generatedDriverAccess={generatedDriverAccess}
+                  onGenerateDriverAccess={handleGenerateDriverAccess}
+                  onRevokeDriverAccess={handleRevokeDriverAccess}
+                  onOpenDriverProof={handleOpenDriverProof}
+                  onResolveRefusal={handleResolveDeliveryRefusal}
+                />
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      <Dialog open={newFreightOpen} onOpenChange={setNewFreightOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Novo frete</DialogTitle>
+            <DialogDescription>
+              Todo pedido já nasce com um frete. Crie outro se a carga vai em mais de um veículo ou
+              se o primeiro foi cancelado.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="max-h-[50vh] space-y-2 overflow-y-auto">
+            {ordersForNewFreight.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                Nenhum pedido faturado aguardando transporte.
+              </p>
+            ) : null}
+            {ordersForNewFreight.map((order) => (
+              <button
+                key={order.id}
+                type="button"
+                className="w-full rounded-lg border border-border p-3 text-left text-sm hover:bg-muted/50"
+                onClick={() => handleCreateFreight(order)}
+              >
+                <span className="block font-semibold">
+                  {order.number} • {order.client}
+                </span>
+                <span className="block text-xs text-muted-foreground">
+                  {order.origin} → {order.destination}
+                </span>
+              </button>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={cancelFreightOpen} onOpenChange={setCancelFreightOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Cancelar o frete {selectedFreight?.code}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              O link do motorista é revogado e a conta a pagar em aberto deste frete é cancelada. O
+              pedido continua existindo e você pode reabrir o frete depois.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Voltar</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void handleCancelFreight()}>
+              Cancelar frete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
@@ -790,6 +1039,10 @@ function FreightDetailPanel({
   cargoSupplier,
   form,
   onChangeForm,
+  registry,
+  onSaveToRegistry,
+  onCancelFreight,
+  onReopenFreight,
   onSaveForm,
   documents,
   documentsLoading,
@@ -813,7 +1066,11 @@ function FreightDetailPanel({
   cargoProducts: SimulationProduct[];
   cargoSupplier?: string;
   form: FreightFormState;
-  onChangeForm: (key: keyof FreightFormState, value: string) => void;
+  onChangeForm: (patch: Partial<FreightFormState>) => void;
+  registry: RegistryEntry[];
+  onSaveToRegistry: (kind: RegistryKind) => void;
+  onCancelFreight: () => void;
+  onReopenFreight: () => void;
   onSaveForm: () => void;
   documents: FreightDocumentRecord[];
   documentsLoading: boolean;
@@ -834,7 +1091,7 @@ function FreightDetailPanel({
   onOpenDriverProof: (filePath: string) => void;
   onResolveRefusal: (resolution: DeliveryRefusalResolution) => Promise<void>;
 }) {
-  const financiallyReleased = isOrderFinanciallyReleased(order, financialTitles);
+  const financiallyReleased = isOrderFinanciallyReleased(order);
   const paymentTitle = financialTitles.find(
     (title) => title.id === (freight.freightPaymentTitleId || buildFreightPayableTitleId(freight)),
   );
@@ -843,7 +1100,7 @@ function FreightDetailPanel({
     !financiallyReleased ||
     freight.status === "delivered" ||
     freight.status === "cancelled";
-  const preparation = isPreparationFreight(freight);
+  const preparation = freight.status === "quoted" && !financiallyReleased;
   // Após a contratação (hired em diante), quem avança a operação é o motorista.
   const contractedInProgress =
     freight.status === "hired" ||
@@ -856,17 +1113,16 @@ function FreightDetailPanel({
     <>
       {preparation ? (
         <div className="rounded-2xl border border-warning/40 bg-warning-soft p-4 text-sm text-warning">
-          <p className="font-semibold">Operação em preparação</p>
+          <p className="font-semibold">Frete em preparação</p>
           <p className="mt-1 text-warning/90">{getPreparationBlockedReason(freight, order)}</p>
           <p className="mt-2 text-xs text-warning/80">
-            Você pode preparar dados (transportadora, veículo, rota, observações), mas a contratação
-            oficial, a geração de link/PIN do motorista e o avanço operacional ficam bloqueados até
-            a liberação.
+            Você já pode preencher transportadora, motorista, veículo e documentos. O botão
+            Contratar frete e o link do motorista abrem depois da NF.
           </p>
         </div>
       ) : null}
       <Card className="shadow-card">
-        <CardHeader className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+        <CardHeader className="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
           <div>
             <CardTitle>
               {freight.code}
@@ -877,8 +1133,7 @@ function FreightDetailPanel({
             <p className="mt-1 text-sm text-muted-foreground">{freight.route}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <StatusBadge status={getFreightStatusLabel(freight.status)} />
-            <StatusBadge status={getFreightReleaseStatusLabel(order, financialTitles)} />
+            <StatusBadge status={getFreightSituationLabel(freight, order)} />
             {order ? (
               <Badge variant="outline" className="rounded-full text-muted-foreground">
                 Faturamento: {getOrderBillingLabel(order)}
@@ -891,6 +1146,17 @@ function FreightDetailPanel({
               <Button size="sm" onClick={() => onAdvance(freight)} disabled={advanceDisabled}>
                 <ArrowRight />
                 Contratar frete
+              </Button>
+            ) : null}
+            {canOperate && (freight.status === "quoted" || freight.status === "hired") ? (
+              <Button size="sm" variant="outline" onClick={onCancelFreight}>
+                Cancelar frete
+              </Button>
+            ) : null}
+            {canOperate && freight.status === "cancelled" ? (
+              <Button size="sm" variant="outline" onClick={onReopenFreight}>
+                <RotateCw />
+                Reabrir frete
               </Button>
             ) : null}
           </div>
@@ -943,7 +1209,6 @@ function FreightDetailPanel({
           <DriverAccessCard
             freight={freight}
             order={order}
-            financialTitles={financialTitles}
             canOperate={canOperate}
             checklist={checklist}
             access={driverAccess}
@@ -972,25 +1237,41 @@ function FreightDetailPanel({
                 <CardTitle className="text-base">Dados do frete</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
+                <RegistryPicker
+                  kind="carrier"
+                  entries={registry}
+                  onPick={(entry) =>
+                    onChangeForm({
+                      carrierName: entry.name,
+                      carrierDocument: entry.document ?? "",
+                    })
+                  }
+                  onSave={onSaveToRegistry}
+                />
                 <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                   <Field label="Transportadora">
                     <Input
                       value={form.carrierName}
-                      onChange={(event) => onChangeForm("carrierName", event.target.value)}
+                      onChange={(event) => onChangeForm({ carrierName: event.target.value })}
                       placeholder="Nome da transportadora"
                     />
                   </Field>
                   <Field label="CNPJ/CPF da transportadora">
                     <Input
                       value={form.carrierDocument}
-                      onChange={(event) => onChangeForm("carrierDocument", event.target.value)}
+                      inputMode="numeric"
+                      onChange={(event) =>
+                        onChangeForm({ carrierDocument: maskCpfOrCnpj(event.target.value) })
+                      }
                       placeholder="00.000.000/0000-00"
                     />
                   </Field>
                   <Field label="Tipo de carga">
                     <Select
                       value={form.cargoType}
-                      onValueChange={(value) => onChangeForm("cargoType", value)}
+                      onValueChange={(value) =>
+                        onChangeForm({ cargoType: value as FreightCargoType })
+                      }
                     >
                       <SelectTrigger>
                         <SelectValue />
@@ -1007,28 +1288,30 @@ function FreightDetailPanel({
                   <Field label="Trajeto">
                     <Input
                       value={form.route}
-                      onChange={(event) => onChangeForm("route", event.target.value)}
+                      onChange={(event) => onChangeForm({ route: event.target.value })}
                     />
                   </Field>
                   <Field label="Carregamento">
                     <Input
                       type="datetime-local"
                       value={form.pickupDate}
-                      onChange={(event) => onChangeForm("pickupDate", event.target.value)}
+                      onChange={(event) => onChangeForm({ pickupDate: event.target.value })}
                     />
                   </Field>
                   <Field label="Previsão de entrega">
                     <Input
                       type="datetime-local"
                       value={form.expectedDeliveryDate}
-                      onChange={(event) => onChangeForm("expectedDeliveryDate", event.target.value)}
+                      onChange={(event) =>
+                        onChangeForm({ expectedDeliveryDate: event.target.value })
+                      }
                     />
                   </Field>
                 </div>
                 <Field label="Observações">
                   <Textarea
                     value={form.notes}
-                    onChange={(event) => onChangeForm("notes", event.target.value)}
+                    onChange={(event) => onChangeForm({ notes: event.target.value })}
                     placeholder="Instruções para coleta, contatos, restrições operacionais."
                   />
                 </Field>
@@ -1042,31 +1325,57 @@ function FreightDetailPanel({
                 <CardTitle className="text-base">Dados do motorista</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
+                <RegistryPicker
+                  kind="driver"
+                  entries={registry}
+                  onPick={(entry) =>
+                    onChangeForm({
+                      driverName: entry.name,
+                      driverCpf: entry.document ?? "",
+                      driverPhone: entry.phone ?? "",
+                      driverEmploymentType: entry.employmentType ?? "",
+                    })
+                  }
+                  onSave={onSaveToRegistry}
+                />
                 <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                   <Field label="Nome">
                     <Input
                       value={form.driverName}
-                      onChange={(event) => onChangeForm("driverName", event.target.value)}
+                      onChange={(event) => onChangeForm({ driverName: event.target.value })}
                     />
                   </Field>
                   <Field label="CPF">
                     <Input
                       value={form.driverCpf}
-                      onChange={(event) => onChangeForm("driverCpf", event.target.value)}
+                      inputMode="numeric"
+                      onChange={(event) => onChangeForm({ driverCpf: maskCpf(event.target.value) })}
                       placeholder="000.000.000-00"
                     />
+                    {onlyDigits(form.driverCpf).length === 11 && !isValidCpf(form.driverCpf) ? (
+                      <p className="text-xs text-danger">
+                        Este CPF não existe. Confira os números.
+                      </p>
+                    ) : null}
                   </Field>
                   <Field label="Telefone / WhatsApp">
                     <Input
                       value={form.driverPhone}
-                      onChange={(event) => onChangeForm("driverPhone", event.target.value)}
+                      inputMode="tel"
+                      onChange={(event) =>
+                        onChangeForm({ driverPhone: maskPhone(event.target.value) })
+                      }
                       placeholder="(00) 00000-0000"
                     />
                   </Field>
                   <Field label="Vínculo">
                     <Select
                       value={form.driverEmploymentType || ""}
-                      onValueChange={(value) => onChangeForm("driverEmploymentType", value)}
+                      onValueChange={(value) =>
+                        onChangeForm({
+                          driverEmploymentType: value as FreightDriverEmploymentType,
+                        })
+                      }
                     >
                       <SelectTrigger>
                         <SelectValue placeholder="Selecione" />
@@ -1098,32 +1407,53 @@ function FreightDetailPanel({
                 <CardTitle className="text-base">Dados do veículo</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
+                <RegistryPicker
+                  kind="vehicle"
+                  entries={registry}
+                  onPick={(entry) =>
+                    onChangeForm({
+                      vehicleDescription: entry.name,
+                      vehiclePlate: entry.plate ?? "",
+                      trailerPlate: entry.trailerPlate ?? "",
+                      anttRegistration: entry.antt ?? "",
+                    })
+                  }
+                  onSave={onSaveToRegistry}
+                />
                 <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
                   <Field label="Descrição">
                     <Input
                       value={form.vehicleDescription}
-                      onChange={(event) => onChangeForm("vehicleDescription", event.target.value)}
+                      onChange={(event) => onChangeForm({ vehicleDescription: event.target.value })}
                       placeholder="Truck, carreta, baú..."
                     />
                   </Field>
                   <Field label="Placa do cavalo/caminhão">
                     <Input
                       value={form.vehiclePlate}
-                      onChange={(event) => onChangeForm("vehiclePlate", event.target.value)}
-                      placeholder="ABC-1D23"
+                      onChange={(event) =>
+                        onChangeForm({ vehiclePlate: maskPlate(event.target.value) })
+                      }
+                      placeholder="ABC1D23"
                     />
                   </Field>
                   <Field label="Placa da carreta">
                     <Input
                       value={form.trailerPlate}
-                      onChange={(event) => onChangeForm("trailerPlate", event.target.value)}
+                      onChange={(event) =>
+                        onChangeForm({ trailerPlate: maskPlate(event.target.value) })
+                      }
                       placeholder="Se houver"
                     />
                   </Field>
                   <Field label="RNTRC / ANTT">
                     <Input
                       value={form.anttRegistration}
-                      onChange={(event) => onChangeForm("anttRegistration", event.target.value)}
+                      onChange={(event) =>
+                        onChangeForm({
+                          anttRegistration: onlyDigits(event.target.value).slice(0, 12),
+                        })
+                      }
                       placeholder="Registro na ANTT"
                     />
                   </Field>
@@ -1164,13 +1494,10 @@ function FreightDetailPanel({
               </CardHeader>
               <CardContent className="space-y-4">
                 <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-                  <Field label="Valor contratado do frete (R$)">
-                    <Input
-                      type="number"
-                      min="0"
-                      step="0.01"
+                  <Field label="Valor contratado do frete">
+                    <CurrencyInput
                       value={form.freightValue}
-                      onChange={(event) => onChangeForm("freightValue", event.target.value)}
+                      onValueChange={(freightValue) => onChangeForm({ freightValue })}
                     />
                   </Field>
                   <Field label="Data prevista de pagamento">
@@ -1178,7 +1505,7 @@ function FreightDetailPanel({
                       type="date"
                       value={form.freightPaymentDueDate}
                       onChange={(event) =>
-                        onChangeForm("freightPaymentDueDate", event.target.value)
+                        onChangeForm({ freightPaymentDueDate: event.target.value })
                       }
                     />
                   </Field>
@@ -1190,7 +1517,8 @@ function FreightDetailPanel({
                         Título {paymentTitle.titleNumber} — {formatCurrency(paymentTitle.amount)}
                       </p>
                       <p className="text-xs text-muted-foreground">
-                        Vencimento {formatDate(paymentTitle.dueDate)} • status {paymentTitle.status}
+                        Vencimento {formatDate(paymentTitle.dueDate)} •{" "}
+                        {getStatusLabel(paymentTitle.status)}
                       </p>
                       <p className="mt-1 text-xs text-muted-foreground">
                         A conta a pagar é atualizada automaticamente quando o valor ou a data mudam.
@@ -1212,7 +1540,6 @@ function FreightDetailPanel({
             <DriverAccessCard
               freight={freight}
               order={order}
-              financialTitles={financialTitles}
               canOperate={canOperate}
               checklist={checklist}
               access={driverAccess}
@@ -1572,7 +1899,7 @@ function ChecklistRow({
             />
           )}
           <div className="min-w-0">
-            <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
+            <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
               <span className="min-w-0 truncate">{item.label}</span>
               {required ? (
                 <Badge className="rounded-full bg-warning/15 text-[10px] text-warning hover:bg-warning/20">
@@ -1583,7 +1910,7 @@ function ChecklistRow({
                   Opcional
                 </Badge>
               )}
-            </p>
+            </div>
             {item.helper ? (
               <p className="mt-0.5 text-xs text-muted-foreground">{item.helper}</p>
             ) : null}
@@ -1669,7 +1996,7 @@ function DeliveryRefusalCard({
   onOpenEvidence: (filePath: string) => void;
 }) {
   const [notes, setNotes] = useState("");
-  const [additionalCost, setAdditionalCost] = useState("0");
+  const [additionalCost, setAdditionalCost] = useState(0);
   const [costOwner, setCostOwner] = useState<ExpenseAllocationCostOwner>("Master");
   const [submitting, setSubmitting] = useState<DeliveryRefusalDecision | null>(null);
   const latestRefusal = [...(access?.events ?? [])]
@@ -1690,7 +2017,6 @@ function DeliveryRefusalCard({
   const refusedItems = metadataText(latestRefusal?.metadata, "refused_items");
   const evidencePath = metadataText(latestRefusal?.metadata, "evidence_path");
   const evidenceFileName = metadataText(latestRefusal?.metadata, "evidence_file_name");
-  const costValue = Math.max(0, parseDecimalInput(additionalCost));
   const currentStatus = access?.freightStatus ?? freight.status;
 
   async function submit(decision: DeliveryRefusalDecision) {
@@ -1703,11 +2029,11 @@ function DeliveryRefusalCard({
       await onResolve({
         decision,
         notes: notes.trim() || "Mercadoria devolvida à origem e conferida.",
-        additionalCost: costValue,
-        costOwner: costValue > 0 ? costOwner : undefined,
+        additionalCost,
+        costOwner: additionalCost > 0 ? costOwner : undefined,
       });
       setNotes("");
-      setAdditionalCost("0");
+      setAdditionalCost(0);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Não foi possível resolver a recusa.");
     } finally {
@@ -1766,18 +2092,12 @@ function DeliveryRefusalCard({
             </div>
             <div className="grid gap-3 md:grid-cols-2">
               <Field label="Custo adicional previsto (R$)">
-                <Input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={additionalCost}
-                  onChange={(event) => setAdditionalCost(event.target.value)}
-                />
+                <CurrencyInput value={additionalCost} onValueChange={setAdditionalCost} />
               </Field>
               <Field label="Responsável pelo custo">
                 <Select
                   value={costOwner}
-                  disabled={costValue <= 0}
+                  disabled={additionalCost <= 0}
                   onValueChange={(value) => setCostOwner(value as ExpenseAllocationCostOwner)}
                 >
                   <SelectTrigger>
@@ -1858,7 +2178,6 @@ function metadataText(metadata: Record<string, unknown> | undefined, key: string
 function DriverAccessCard({
   freight,
   order,
-  financialTitles,
   canOperate,
   checklist,
   access,
@@ -1870,7 +2189,6 @@ function DriverAccessCard({
 }: {
   freight?: FreightRecord;
   order?: Order;
-  financialTitles: FinancialTitle[];
   canOperate: boolean;
   checklist: FreightChecklistStatus | null;
   access: DriverAccessSummary | null;
@@ -1881,7 +2199,7 @@ function DriverAccessCard({
   onOpenProof: (filePath: string) => void;
 }) {
   const [copying, setCopying] = useState<string | null>(null);
-  const financiallyReleased = isOrderFinanciallyReleased(order, financialTitles);
+  const financiallyReleased = isOrderFinanciallyReleased(order);
   const canRelease = canOperate && financiallyReleased && (checklist?.canReleaseDriver ?? false);
 
   const copyText = async (label: string, value: string) => {
@@ -1957,11 +2275,9 @@ function DriverAccessCard({
                   <p className="rounded-xl border border-warning/30 bg-warning-soft p-3 text-xs text-warning">
                     {!canOperate
                       ? "Seu perfil pode acompanhar, mas não pode gerar o link/PIN do motorista."
-                      : isPreparationFreight(freight)
-                        ? "Operação em preparação: o link/PIN do motorista só pode ser gerado após a proposta virar pedido."
-                        : financiallyReleased
-                          ? "Complete os documentos obrigatórios (motorista, veículo e operação) antes de gerar o link."
-                          : "Aguardando confirmação do pedido."}
+                      : financiallyReleased
+                        ? "Complete os documentos obrigatórios (motorista, veículo e operação) antes de gerar o link."
+                        : "O link do motorista só pode ser gerado depois que a NF do pedido for registrada."}
                   </p>
                 ) : null}
 
@@ -2086,21 +2402,87 @@ function accessStatusLabel(access: DriverAccessSummary | null) {
   )[access.status];
 }
 
+/** Transforma um cadastro salvo em dados do frete, ou o contrário. */
+function RegistryPicker({
+  kind,
+  entries,
+  onPick,
+  onSave,
+}: {
+  kind: RegistryKind;
+  entries: RegistryEntry[];
+  onPick: (entry: RegistryEntry) => void;
+  onSave: (kind: RegistryKind) => void;
+}) {
+  const options = entries.filter((entry) => entry.kind === kind && entry.active);
+  const label = REGISTRY_LABEL[kind].one.toLowerCase();
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Select
+        value=""
+        disabled={options.length === 0}
+        onValueChange={(id) => {
+          const entry = options.find((item) => item.id === id);
+          if (entry) onPick(entry);
+        }}
+      >
+        <SelectTrigger className="w-full sm:w-72" aria-label={`Usar ${label} do cadastro`}>
+          <SelectValue
+            placeholder={options.length ? `Usar ${label} do cadastro` : `Sem ${label} no cadastro`}
+          />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map((entry) => (
+            <SelectItem key={entry.id} value={entry.id}>
+              {entry.name}
+              {entry.plate || entry.document ? ` • ${entry.plate ?? entry.document}` : ""}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Button type="button" variant="ghost" size="sm" onClick={() => onSave(kind)}>
+        <Save />
+        Salvar no cadastro
+      </Button>
+    </div>
+  );
+}
+
+function isRegistryKind(view: FreightView | undefined): view is RegistryKind {
+  return view === "carrier" || view === "driver" || view === "vehicle";
+}
+
+function validateFreightForm(form: FreightFormState) {
+  const cpf = onlyDigits(form.driverCpf);
+  if (cpf && !isValidCpf(cpf)) return "O CPF do motorista não é válido.";
+  const document = onlyDigits(form.carrierDocument);
+  if (document && !isValidCpf(document) && !isValidCnpj(document)) {
+    return "O CNPJ/CPF da transportadora não é válido.";
+  }
+  const phone = onlyDigits(form.driverPhone);
+  if (phone && phone.length < 10) return "Informe o telefone do motorista com DDD.";
+  if (form.vehiclePlate && !isValidPlate(form.vehiclePlate))
+    return "A placa do veículo não é válida.";
+  if (form.trailerPlate && !isValidPlate(form.trailerPlate))
+    return "A placa da carreta não é válida.";
+  return null;
+}
+
 function createFreightFormState(freight?: FreightRecord): FreightFormState {
   return {
     carrierName: freight?.carrierName ?? "",
-    carrierDocument: freight?.carrierDocument ?? "",
+    carrierDocument: maskCpfOrCnpj(freight?.carrierDocument ?? ""),
     driverName: freight?.driverName ?? "",
-    driverCpf: freight?.driverCpf ?? "",
-    driverPhone: freight?.driverPhone ?? "",
+    driverCpf: maskCpf(freight?.driverCpf ?? ""),
+    driverPhone: maskPhone(freight?.driverPhone ?? ""),
     driverEmploymentType: freight?.driverEmploymentType ?? "",
     vehicleDescription: freight?.vehicleDescription ?? "",
-    vehiclePlate: freight?.vehiclePlate ?? "",
-    trailerPlate: freight?.trailerPlate ?? "",
+    vehiclePlate: maskPlate(freight?.vehiclePlate ?? ""),
+    trailerPlate: maskPlate(freight?.trailerPlate ?? ""),
     anttRegistration: freight?.anttRegistration ?? "",
     cargoType: freight?.cargoType ?? "comum",
     route: freight?.route ?? "",
-    freightValue: freight ? String(freight.freightValue ?? 0) : "0",
+    freightValue: freight?.freightValue ?? 0,
     pickupDate: toDateTimeInput(freight?.pickupDate),
     expectedDeliveryDate: toDateTimeInput(freight?.expectedDeliveryDate),
     freightPaymentDueDate: toDateInput(freight?.freightPaymentDueDate),
@@ -2136,11 +2518,4 @@ function fromDateInputOptional(value: string): string | undefined {
   const date = new Date(`${value}T12:00:00`);
   if (Number.isNaN(date.getTime())) return undefined;
   return date.toISOString();
-}
-
-function parseDecimalInput(value: string): number {
-  if (!value) return 0;
-  const normalized = value.replace(/\./g, "").replace(",", ".");
-  const parsed = Number(normalized);
-  return Number.isFinite(parsed) ? parsed : 0;
 }

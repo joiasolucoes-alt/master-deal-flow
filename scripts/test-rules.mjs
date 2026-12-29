@@ -1,0 +1,284 @@
+// Regras de negócio testadas no código real (sem cópia das funções): cálculo da
+// planilha, pagamento da negociação, faturamento em parcelas e liberação do frete.
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
+
+const server = await createServer({
+  configFile: false,
+  root: fileURLToPath(new URL("..", import.meta.url)),
+  resolve: { alias: { "@": fileURLToPath(new URL("../src", import.meta.url)) } },
+  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+  optimizeDeps: { noDiscovery: true, include: [] },
+  appType: "custom",
+  logLevel: "error",
+});
+
+const near = (actual, expected, message, tolerance = 0.01) =>
+  assert.ok(
+    Math.abs(actual - expected) <= tolerance,
+    `${message}: esperado ${expected}, veio ${actual}`,
+  );
+const cents = (value) => Math.round(value * 100);
+
+try {
+  const load = (path) => server.ssrLoadModule(path);
+  const results = await load("/src/features/results/realizedResult.ts");
+  const { getSimulationTotals, getInvoicePrice } = await load("/src/lib/calculations.ts");
+  const finance = await load("/src/features/finance/financialTitleHelpers.ts");
+  const billing = await load("/src/features/finance/billing.ts");
+  const freight = await load("/src/features/freights/freightHelpers.ts");
+  const preparation = await load("/src/features/freights/freightPreparation.ts");
+  const service = await load("/src/features/simulations/services/simulationService.ts");
+  const registry = await load("/src/features/freights/freightRegistry.ts");
+  const masks = await load("/src/lib/masks.ts");
+  const { simulationsSeed } = await load("/src/data/simulations.ts");
+
+  const expense = (id, type, value, calculationBase) => ({
+    id,
+    type,
+    calculationType: "percentage",
+    calculationBase,
+    value,
+    notes: "",
+  });
+
+  // Exemplo da planilha de pedidos: um produto, prazo 7-14-21.
+  const sample = {
+    ...simulationsSeed[0],
+    id: "sim-exemplo",
+    number: "SIM-000999",
+    products: [
+      {
+        id: "p1",
+        code: "1",
+        product: "Produto exemplo",
+        boxes: 1710,
+        unitsPerBox: 48,
+        quantityTotal: 82080,
+        costUnit: 2.99,
+        saleUnit: 3.36,
+      },
+    ],
+    // Linha antiga: no modo automático não pode influenciar nada.
+    purchaseItems: [
+      {
+        id: "x",
+        type: "Mercadoria",
+        document: "",
+        supplier: "Antigo",
+        value: 10,
+        allocationPercent: 0,
+      },
+    ],
+    expenseItems: [
+      expense("e1", "Comissão", 2, "revenue"),
+      expense("e2", "Custo NF", 2, "purchaseTotal"),
+      expense("e3", "STRINT", 0.4, "purchaseTotal"),
+      expense("e4", "Financeiro", 1.4, "revenue"),
+      expense("e5", "PIS E COFINS", 0, "taxDifference"),
+      { ...expense("e6", "Frete", 2000), calculationType: "fixed" },
+    ],
+    financial: {
+      ...simulationsSeed[0].financial,
+      installmentDays: [7, 14, 21],
+      discountPercent: 0,
+      invoiceMode: "auto",
+      productTaxRates: {},
+    },
+  };
+  const totals = getSimulationTotals(sample);
+  near(totals.merchandiseCost, 245419.2, "custo");
+  near(totals.revenue, 275788.8, "venda");
+  near(totals.grossProfit, 30369.6, "lucro bruto");
+  near(totals.netProfit, 12816.5428, "lucro líquido");
+  near(totals.purchaseTotal, 257343.25, "valor da NF");
+  near(getInvoicePrice(sample.products[0], totals), 3.13527, "preço NF", 0.00001);
+
+  const discounted = getSimulationTotals({
+    ...sample,
+    financial: { ...sample.financial, discountPercent: 10 },
+  });
+  near(discounted.revenue, 248209.92, "desconto reduz a venda");
+  assert.ok(discounted.netProfit < totals.netProfit, "desconto reduz o lucro");
+
+  // Só o pagamento da mercadoria trava a conversão em pedido.
+  const payables = finance.createPreOrderPayableTitlesFromSimulation(sample);
+  assert.ok(payables.length > 1, "as demais despesas continuam previstas");
+  const required = finance.getRequiredPayablesForSimulation(payables, sample.id);
+  assert.equal(required.length, 1, "um único pagamento de negociação");
+  near(required[0].amount, 245419.2, "valor do pagamento da negociação");
+  const settle = (title) => ({
+    ...title,
+    paidAmount: title.amount,
+    status: "paid",
+    proofFileName: "comprovante.pdf",
+  });
+  assert.equal(finance.areSimulationPayablesPaidWithProof(sample, payables), false);
+  const onlyExpenses = payables.map((t) => (t.id === required[0].id ? t : settle(t)));
+  assert.equal(finance.areSimulationPayablesPaidWithProof(sample, onlyExpenses), false);
+  const onlyGoods = payables.map((t) => (t.id === required[0].id ? settle(t) : t));
+  assert.equal(finance.areSimulationPayablesPaidWithProof(sample, onlyGoods), true);
+  const noProof = onlyGoods.map((t) => ({ ...t, proofFileName: undefined }));
+  assert.equal(finance.areSimulationPayablesPaidWithProof(sample, noProof), false);
+  const manual = finance.createPreOrderPayableTitlesFromSimulation({
+    ...sample,
+    financial: { ...sample.financial, invoiceMode: "manual" },
+  });
+  near(
+    finance.getRequiredPayablesForSimulation(manual, sample.id)[0].amount,
+    10,
+    "modo manual usa as linhas digitadas",
+  );
+
+  // Conversão → NF → frete.
+  const approvedStep = { status: "approved" };
+  const paidSample = {
+    ...sample,
+    status: "Aguardando validação comercial",
+    approvalFlow: { currentStage: "completed", financial: approvedStep, principal: approvedStep },
+    paymentPaidAt: "2026-12-29T12:00:00.000Z",
+    paymentReceiptFileName: "comprovante.pdf",
+    orderId: undefined,
+  };
+  assert.throws(
+    () => service.convertSimulationToOrder({ ...paidSample, paymentReceiptFileName: "" }, [], "u"),
+    /comprovante/,
+  );
+  const { order } = service.convertSimulationToOrder(paidSample, [], "u");
+  assert.equal(order.status, "Pedido confirmado");
+  assert.equal(order.paymentTerms, "7/14/21 dias");
+  assert.equal(finance.isOrderFinanciallyReleased(order), false, "sem NF não libera o frete");
+  const quoted = freight.linkFreightToConfirmedOrder(
+    freight.createFreightFromSimulation(sample),
+    order,
+  );
+  const future = { ...quoted, orderId: undefined };
+  assert.equal(freight.getFreightSituationLabel(future, undefined), "Aguardando pagamento");
+  assert.equal(freight.getFreightSituationLabel(quoted, order), "Aguardando faturamento");
+  assert.equal(preparation.getFreightBucket(quoted, order), "preparation");
+  assert.equal(preparation.canGenerateDriverLink(quoted, order), false);
+  assert.equal(
+    freight.updateOrderFromFreight(order, quoted).status,
+    "Pedido confirmado",
+    "salvar o frete não libera o pedido",
+  );
+
+  const days = billing.getOrderInstallmentDays(order, sample);
+  assert.deepEqual(days, [7, 14, 21]);
+  const input = {
+    invoiceNumber: "NF 1234",
+    invoiceAmount: 257343.25,
+    issuedAt: "2026-12-29",
+    notes: "",
+    installments: billing.buildBillingInstallments(257343.25, "2026-12-29", days),
+  };
+  assert.deepEqual(
+    input.installments.map((item) => item.dueDate),
+    ["2027-01-05", "2027-01-12", "2027-01-19"],
+  );
+  assert.equal(billing.validateBilling(order, [], input), null);
+  const result = billing.registerOrderBilling(order, [], input, null);
+  assert.equal(result.titles.length, 3, "uma conta a receber por parcela");
+  assert.equal(new Set(result.titles.map((title) => title.id)).size, 3);
+  assert.equal(
+    result.titles.reduce((sum, title) => sum + cents(title.amount), 0),
+    cents(257343.25),
+    "parcelas somam a NF",
+  );
+  assert.equal(result.order.status, "Frete liberado");
+  assert.equal(result.releasedNow, true);
+  assert.equal(freight.getFreightSituationLabel(quoted, result.order), "Liberado para contratação");
+  assert.equal(preparation.getFreightBucket(quoted, result.order), "released");
+  assert.match(billing.validateBilling(order, result.titles, input), /já foi registrada/);
+  assert.match(
+    billing.validateBilling(order, [], { ...input, invoiceAmount: 100 }),
+    /parcelas somam/,
+  );
+  assert.match(
+    billing.validateBilling(order, result.titles, {
+      ...input,
+      invoiceNumber: "NF 1235",
+      invoiceAmount: 50000,
+    }),
+    /restante a faturar/,
+  );
+
+  // Segunda NF com o frete já rodando não pode voltar a etapa do pedido.
+  const moving = { ...result.order, status: "Em rota" };
+  const second = billing.registerOrderBilling(
+    moving,
+    result.titles,
+    {
+      ...input,
+      invoiceNumber: "NF 1235",
+      invoiceAmount: 100,
+      installments: billing.buildBillingInstallments(100, "2026-12-29", [7]),
+    },
+    null,
+  );
+  assert.equal(second.order.status, "Em rota");
+  assert.equal(second.releasedNow, false);
+
+  // O frete contratado substitui a despesa prevista, sem cobrar duas vezes.
+  const linked = finance.linkSimulationTitlesToOrder(sample, order, payables);
+  const planned = linked.filter((title) => finance.isPlannedFreightPayable(title, order));
+  assert.equal(planned.length, 1, "frete previsto identificado");
+  near(planned[0].amount, 2000, "valor do frete previsto");
+
+  for (const [total, count] of [
+    [100, 3],
+    [0.05, 3],
+    [257343.25, 7],
+  ]) {
+    const parts = finance.splitInstallments(total, count);
+    assert.equal(
+      parts.reduce((sum, value) => sum + cents(value), 0),
+      cents(total),
+    );
+  }
+  assert.deepEqual(finance.parseInstallmentDays("À vista"), [0]);
+
+  // A comissão fecha por último: não conta duas vezes nem segura o fechamento.
+  const settled = [
+    ...linked.map((title) =>
+      results.isCommissionPayable(title)
+        ? title
+        : { ...title, paidAmount: title.amount, status: "paid" },
+    ),
+    ...result.titles.map((title) => ({ ...title, paidAmount: title.amount, status: "paid" })),
+  ];
+  assert.equal(linked.filter(results.isCommissionPayable).length, 1, "comissão a pagar");
+  const [realized] = results.buildRealizedResults({
+    orders: [{ ...result.order, status: "Entregue" }],
+    simulations: [sample],
+    financialTitles: settled,
+    freights: [],
+    deliveries: [],
+  });
+  assert.equal(realized.financialCompleted, true, "financeiro quitado sem pagar a comissão");
+  near(realized.costPaidTotal, 245419.2 + 2000 + 5146.865 + 1029.373 + 3861.0432, "custo pago");
+
+  // Máscaras e cadastros do frete.
+  assert.equal(masks.maskCpf("529abc982247250000"), "529.982.247-25");
+  assert.equal(masks.isValidCpf("529.982.247-25"), true);
+  assert.equal(masks.isValidCpf("111.111.111-11"), false);
+  assert.equal(masks.maskCnpj("11222333000181"), "11.222.333/0001-81");
+  assert.equal(masks.isValidCnpj("11.222.333/0001-81"), true);
+  assert.equal(masks.maskPhone("32999998888123"), "(32) 99999-8888");
+  assert.equal(masks.maskPlate("abc-1d23x"), "ABC1D23");
+  const driver = {
+    id: "1",
+    kind: "driver",
+    name: "Motorista Teste",
+    document: "529.982.247-25",
+    active: true,
+  };
+  assert.equal(registry.validateRegistryEntry(driver, []), null);
+  assert.match(registry.validateRegistryEntry({ ...driver, id: "2" }, [driver]), /Já existe/);
+  assert.match(registry.validateRegistryEntry({ ...driver, document: "" }, []), /CPF válido/);
+
+  console.log("Testes das regras no código real passaram.");
+} finally {
+  await server.close();
+}

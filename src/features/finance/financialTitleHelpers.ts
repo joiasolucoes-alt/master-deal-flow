@@ -7,17 +7,26 @@ import type {
   PurchaseItem,
   Simulation,
 } from "@/data/types";
-import { getExpenseTotal, getSimulationTotals } from "@/lib/calculations";
+import { getExpenseBases, getExpenseTotal, getSimulationTotals } from "@/lib/calculations";
 
 const DEFAULT_DUE_DAYS = 28;
 
 export function parseInstallmentDays(paymentTerms: string) {
+  if (/vista/i.test(paymentTerms)) return [0];
   const days = paymentTerms
     .match(/\d+/g)
     ?.map(Number)
     .filter((value) => Number.isFinite(value) && value >= 0);
 
   return days?.length ? days : [DEFAULT_DUE_DAYS];
+}
+
+/** Parcelas iguais; a última absorve os centavos para a soma bater com o total. */
+export function splitInstallments(total: number, count: number) {
+  const base = Math.floor(Math.round((total / count) * 10_000) / 100) / 100;
+  return Array.from({ length: count }, (_, index) =>
+    index === count - 1 ? roundCurrency(total - base * (count - 1)) : base,
+  );
 }
 
 export function getFinancialTitleStatus(
@@ -47,12 +56,10 @@ export function getStatusLabel(status: FinancialTitleStatus) {
 
 export function createFinancialTitlesFromOrder(order: Order, now = new Date()) {
   const installmentDays = parseInstallmentDays(order.paymentTerms);
-  const installmentAmount = roundCurrency(order.totalValue / installmentDays.length);
+  const amounts = splitInstallments(order.totalValue, installmentDays.length);
 
   return installmentDays.map((days, index): FinancialTitle => {
-    const isLast = index === installmentDays.length - 1;
-    const previousTotal = installmentAmount * index;
-    const amount = isLast ? roundCurrency(order.totalValue - previousTotal) : installmentAmount;
+    const amount = amounts[index];
     const dueDate = addDays(order.date, days);
     const status = getFinancialTitleStatus(
       {
@@ -158,12 +165,27 @@ export function createOperationalFinancialTitlesFromSimulationOrder(
   ];
 }
 
+/** No modo automático a NF é calculada; linhas digitadas antes não valem mais. */
+function getInvoicePurchaseItems(simulation: Simulation) {
+  if (simulation.financial.invoiceMode === "auto") return [];
+  return simulation.purchaseItems.filter((item) => item.value > 0);
+}
+
+/**
+ * O "pagamento da negociação" é o pagamento da mercadoria ao fornecedor: é ele, com
+ * o comprovante, que permite a simulação virar pedido. Frete, comissão, impostos e
+ * demais despesas previstas viram contas a pagar comuns e são quitadas depois.
+ */
+export function isNegotiationPaymentTitle(title: FinancialTitle) {
+  return /^prepay-.*-(goods|purchase-\d+-.*)$/.test(title.id);
+}
+
 export function createPreOrderPayableTitlesFromSimulation(
   simulation: Simulation,
   now = new Date(),
 ) {
   const titles: FinancialTitle[] = [];
-  const purchaseItems = simulation.purchaseItems.filter((item) => item.value > 0);
+  const purchaseItems = getInvoicePurchaseItems(simulation);
   const baseDueDate = addDays(simulation.deliveryDate || simulation.createdAt, -1);
 
   if (purchaseItems.length > 0) {
@@ -207,13 +229,16 @@ export function getRequiredPayablesForSimulation(
   simulationId: string | undefined,
 ) {
   if (!simulationId) return [];
-  return titles.filter(
+  const payables = titles.filter(
     (title) =>
       title.simulationId === simulationId &&
       title.type === "payable" &&
       title.status !== "cancelled" &&
       title.amount > 0,
   );
+  const negotiationPayables = payables.filter(isNegotiationPaymentTitle);
+  // Títulos antigos, sem o padrão de id, continuam exigindo tudo quitado.
+  return negotiationPayables.length > 0 ? negotiationPayables : payables;
 }
 
 export function hasPaymentProof(title: FinancialTitle) {
@@ -253,7 +278,7 @@ export function createPayableTitlesFromSimulationOrder(
   now = new Date(),
 ) {
   const titles: FinancialTitle[] = [];
-  const purchaseItems = simulation.purchaseItems.filter((item) => item.value > 0);
+  const purchaseItems = getInvoicePurchaseItems(simulation);
 
   if (purchaseItems.length > 0) {
     purchaseItems.forEach((item, index) => {
@@ -280,95 +305,77 @@ export function createPayableTitlesFromSimulationOrder(
 }
 
 /**
- * A conta a pagar do frete (transportador) vence depois da entrega — o canhoto é o
- * apoio de conferência. Ela não pode condicionar a liberação operacional do próprio
- * frete, senão o fluxo trava em deadlock: para transportar seria preciso já ter pago
- * o transporte.
+ * Despesa de frete prevista na simulação. Quando o frete é contratado, o título com
+ * o valor real a substitui, senão o mesmo frete apareceria duas vezes a pagar.
  */
-function isFreightPayableTitle(title: FinancialTitle) {
-  return title.id.startsWith("pay-freight-") || title.titleNumber.endsWith("-PAG-FRETE");
+export function isPlannedFreightPayable(title: FinancialTitle, order: Order | undefined) {
+  if (!order || title.type !== "payable" || title.status === "cancelled") return false;
+  if (title.paidAmount > 0) return false;
+  const sameOperation =
+    title.orderId === order.id ||
+    Boolean(order.simulationId && title.simulationId === order.simulationId);
+  return sameOperation && /^(prepay|pay)-.*-expense-\d+-FRETE$/.test(title.id);
 }
 
-export function getRequiredPayablesForFreightRelease(
-  titles: FinancialTitle[],
-  orderId: string | undefined,
-) {
-  if (!orderId) return [];
-  return titles.filter(
-    (title) =>
-      title.orderId === orderId &&
-      title.type === "payable" &&
-      title.status !== "cancelled" &&
-      title.amount > 0 &&
-      !isFreightPayableTitle(title),
-  );
+/** Já existe NF registrada para o pedido (total ou parcial)? */
+export function hasRegisteredInvoice(order: Order) {
+  return Boolean(order.invoiceNumber) || order.billingProgress > 0;
 }
 
-// Status de pedido em que ele já está liberado para o frete.
-// Regra vigente (fix: separate freight release from financial invoicing): o frete
-// é liberado assim que a SIM vira Pedido ("Pedido confirmado"), em paralelo ao
-// faturamento. O faturamento/NF NÃO bloqueia o frete. Por isso "Pedido confirmado"
-// já conta como liberado, junto com TODOS os status operacionais seguintes —
-// incluindo os da jornada do motorista, que nunca regridem a liberação.
-const FREIGHT_RELEASED_ORDER_STATUSES: ReadonlyArray<Order["status"]> = [
-  "Pedido confirmado",
-  "Frete liberado",
-  "Aguardando frete",
+// O frete só é liberado depois da NF: sem nota a mercadoria não pode sair. Os
+// status abaixo já passaram da contratação e nunca voltam a bloquear.
+const FREIGHT_UNDER_WAY_ORDER_STATUSES: ReadonlyArray<Order["status"]> = [
   "Aguardando carregamento",
   "Em carregamento",
   "Em separação",
   "Em rota",
   "No destino",
+  "Entrega recusada",
+  "Retorno em andamento",
+  "Mercadoria devolvida",
   "Mercadoria descarregada",
   "Entregue",
 ];
+const FREIGHT_WAITING_ORDER_STATUSES: ReadonlyArray<Order["status"]> = [
+  "Pedido confirmado",
+  "Aguardando faturamento",
+  "Em faturamento",
+  "Aguardando frete",
+  "Frete liberado",
+];
 
-export function isOrderFinanciallyReleased(order: Order | undefined, titles: FinancialTitle[]) {
+export function isOrderFinanciallyReleased(order: Order | undefined) {
   if (!order) return false;
-  // Pedido já faturado/liberado => liberado para o frete operar.
-  if (FREIGHT_RELEASED_ORDER_STATUSES.includes(order.status)) return true;
-  // Caminho legado: se houver contas a pagar do pedido, exige que estejam quitadas.
-  const requiredPayables = getRequiredPayablesForFreightRelease(titles, order.id);
-  if (requiredPayables.length === 0) return false;
-  return requiredPayables.every((title) => getFinancialTitleStatus(title) === "paid");
+  if (FREIGHT_UNDER_WAY_ORDER_STATUSES.includes(order.status)) return true;
+  return FREIGHT_WAITING_ORDER_STATUSES.includes(order.status) && hasRegisteredInvoice(order);
 }
 
-export function getFreightReleaseStatusLabel(order: Order | undefined, titles: FinancialTitle[]) {
+export function getFreightReleaseStatusLabel(order: Order | undefined) {
   if (!order) return "Aguardando pagamento";
   if (order.status === "Entregue") return "Finalizado";
-  if (isOrderFinanciallyReleased(order, titles)) return "Liberado para contratação";
-  return "Aguardando liberação financeira";
+  if (FREIGHT_UNDER_WAY_ORDER_STATUSES.includes(order.status)) return "Contratado";
+  if (isOrderFinanciallyReleased(order)) return "Liberado para contratação";
+  return "Aguardando faturamento";
 }
 
-export function releaseOrderForFreightIfReady(order: Order, titles: FinancialTitle[]) {
-  if (!isOrderFinanciallyReleased(order, titles)) return order;
-  if (
-    order.status !== "Pedido confirmado" &&
-    order.status !== "Frete liberado" &&
-    order.status !== "Aguardando faturamento" &&
-    order.status !== "Em faturamento" &&
-    order.status !== "Aguardando frete"
-  ) {
-    return order;
-  }
-
-  const now = new Date().toISOString();
-  const timelineExists = order.timeline.some((event) => event.id === "financial-release");
+export function releaseOrderForFreightIfReady(order: Order): Order {
+  if (!isOrderFinanciallyReleased(order)) return order;
+  if (!FREIGHT_WAITING_ORDER_STATUSES.includes(order.status)) return order;
+  if (order.status === "Frete liberado") return order;
 
   return {
     ...order,
-    status: "Frete liberado" as const,
-    logisticsStatus: "Pagamento validado pelo Comercial. Frete liberado para execução.",
-    notes: addUnique(order.notes, "Operação liberada pelo Financeiro e validada pelo Comercial."),
-    timeline: timelineExists
+    status: "Frete liberado",
+    logisticsStatus: "Pedido faturado. Frete liberado para contratação.",
+    timeline: order.timeline.some((event) => event.id === "freight-release")
       ? order.timeline
       : [
           ...order.timeline,
           {
-            id: "financial-release",
-            title: "Liberação operacional",
-            description: "Pagamento comprovado e validado. Frete liberado para execução.",
-            date: now,
+            id: "freight-release",
+            title: "Frete liberado",
+            description: "NF registrada. O Frete já pode contratar.",
+            date: new Date().toISOString(),
             completed: true,
           },
         ],
@@ -478,11 +485,7 @@ function createPurchasePayableTitle(
 
 function createExpensePayables(simulation: Simulation, order: Order, now: Date) {
   const totals = getSimulationTotals(simulation);
-  const bases = {
-    revenue: totals.revenue,
-    purchaseTotal: totals.purchaseTotal,
-    grossProfit: totals.grossProfit,
-  };
+  const bases = getExpenseBases(totals);
 
   return simulation.expenseItems
     .map((expense, index) => {
@@ -506,11 +509,7 @@ function createExpensePayables(simulation: Simulation, order: Order, now: Date) 
 
 function createSimulationExpensePayables(simulation: Simulation, now: Date) {
   const totals = getSimulationTotals(simulation);
-  const bases = {
-    revenue: totals.revenue,
-    purchaseTotal: totals.purchaseTotal,
-    grossProfit: totals.grossProfit,
-  };
+  const bases = getExpenseBases(totals);
   const baseDueDate = addDays(simulation.deliveryDate || simulation.createdAt, -1);
 
   return simulation.expenseItems

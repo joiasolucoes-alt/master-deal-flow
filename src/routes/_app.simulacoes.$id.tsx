@@ -26,6 +26,11 @@ import {
   YAxis,
 } from "recharts";
 import { PageHeader } from "@/components/app/page-header";
+import { CepInput } from "@/components/app/cep-input";
+import { CurrencyInput } from "@/components/app/currency-input";
+import { InstallmentDaysInput } from "@/components/app/installment-days-input";
+import { NumberInput } from "@/components/app/number-input";
+import { PercentageInput } from "@/components/app/percentage-input";
 import { ProductCombobox } from "@/components/app/product-combobox";
 import { ProgressStepper } from "@/components/app/progress-stepper";
 import { StatusBadge } from "@/components/app/status-badge";
@@ -68,7 +73,9 @@ import type {
   User,
 } from "@/data/types";
 import {
+  getExpenseBases,
   getExpenseTotal,
+  getInvoicePrice,
   getProductCostTotal,
   getProductSaleTotal,
   getPurchaseShare,
@@ -104,15 +111,12 @@ import {
   isSimulationAdjustmentRequested,
 } from "@/lib/simulationStatus";
 import {
-  createFinancialTitlesFromOrder,
+  areSimulationPayablesPaidWithProof,
   linkSimulationTitlesToOrder,
-  releaseOrderForFreightIfReady,
+  splitInstallments,
 } from "@/features/finance/financialTitleHelpers";
 import { getPaymentProofSignedUrl } from "@/features/finance/paymentProofStorage";
-import {
-  createFreightFromOrder,
-  linkFreightToConfirmedOrder,
-} from "@/features/freights/freightHelpers";
+import { linkFreightToConfirmedOrder } from "@/features/freights/freightHelpers";
 
 export const Route = createFileRoute("/_app/simulacoes/$id")({
   component: SimulationDetailPage,
@@ -121,6 +125,8 @@ export const Route = createFileRoute("/_app/simulacoes/$id")({
 const STEPS = ["Pedido", "Produtos", "NF/Custos", "Despesas", "Pagamento", "Resumo"];
 const ORDER_CATALOG_STORAGE_KEY = "master-flow-order-catalogs";
 const SIMULATION_FORM_DRAFT_STORAGE_KEY = "master-flow-simulation-form-drafts";
+/** A planilha trabalha com preço unitário de até 4 casas. */
+const UNIT_PRICE_DIGITS = 4;
 type StandardExpenseType = Extract<
   ExpenseItem["type"],
   "Frete" | "Comissão" | "Custo NF" | "STRINT" | "PIS E COFINS" | "Financeiro" | "Outros"
@@ -263,7 +269,7 @@ function createEmptySimulation(
     deliveryState: firstClient?.state ?? "",
     owner,
     unit,
-    paymentCondition: "28 dias",
+    paymentCondition: formatInstallmentDays([14, 28]),
     loadMode: "Carga fechada",
     plannedVehicleType: "Truck",
     deliveryDate: new Date().toISOString(),
@@ -282,6 +288,8 @@ function createEmptySimulation(
       account: "",
       discountPercent: 0,
       notes: "",
+      invoiceMode: "auto",
+      productTaxRates: {},
     },
   };
 }
@@ -351,10 +359,10 @@ function createDefaultExpenseItem(type: StandardExpenseType): ExpenseItem {
     Pick<ExpenseItem, "calculationType" | "calculationBase" | "value">
   > = {
     Frete: { calculationType: "fixed", value: 0 },
-    Comissão: { calculationType: "percentage", calculationBase: "revenue", value: 2.5 },
+    Comissão: { calculationType: "percentage", calculationBase: "revenue", value: 2 },
     "Custo NF": { calculationType: "percentage", calculationBase: "purchaseTotal", value: 2 },
     STRINT: { calculationType: "percentage", calculationBase: "purchaseTotal", value: 0.4 },
-    "PIS E COFINS": { calculationType: "percentage", calculationBase: "revenue", value: 1.25 },
+    "PIS E COFINS": { calculationType: "percentage", calculationBase: "taxDifference", value: 0 },
     Financeiro: { calculationType: "percentage", calculationBase: "revenue", value: 1.4 },
     Outros: { calculationType: "fixed", value: 0 },
   };
@@ -393,12 +401,6 @@ function normalizeExpenseItems(items: ExpenseItem[]) {
     ),
     ...extraItems,
   ];
-}
-
-function inferPurchaseDivisionTotal(items: PurchaseItem[], fallbackTotal: number) {
-  const itemWithDivision = items.find((item) => item.value > 0 && item.allocationPercent > 0);
-  if (!itemWithDivision) return fallbackTotal;
-  return itemWithDivision.value / (itemWithDivision.allocationPercent / 100);
 }
 
 function saveApprovalRecordWhenEnabled(payload: {
@@ -484,7 +486,11 @@ function SimulationDetailPage() {
   const userCanSubmit = canSubmitSimulationForApproval(currentUser, draft);
   const userCanValidatePayment = canValidatePaymentProof(currentUser, draft);
   const paymentReadyForCommercialValidation =
-    canConfirmSimulationAsOrder(draft) || draft.status === "Pagamento realizado";
+    canConfirmSimulationAsOrder(draft) ||
+    (draft.status === "Pagamento realizado" &&
+      areSimulationPayablesPaidWithProof(draft, financialTitles) &&
+      Boolean(draft.paymentPaidAt) &&
+      Boolean(draft.paymentReceiptFileName || draft.paymentReceiptFilePath));
   const isAdminUser = currentUser ? normalizeRole(currentUser.role) === "Admin" : false;
 
   useEffect(() => {
@@ -650,11 +656,12 @@ function SimulationDetailPage() {
       toast.error("Esta proposta já foi confirmada como pedido.");
       return;
     }
-    const validationNotes =
-      window.prompt(
-        "Observação da validação comercial do comprovante:",
-        draft.paymentValidationNotes ?? "Comprovante conferido e liberado.",
-      ) ?? "";
+    const validationNotes = window.prompt(
+      "Observação da validação comercial do comprovante:",
+      draft.paymentValidationNotes ?? "Comprovante conferido e liberado.",
+    );
+    // Cancelar a janela é desistir, não confirmar o pedido sem observação.
+    if (validationNotes === null) return;
     const simulationForConversion = {
       ...draft,
       status: "Aguardando validação comercial" as const,
@@ -668,18 +675,14 @@ function SimulationDetailPage() {
       currentUser?.id ?? "system",
     );
     const linkedTitles = linkSimulationTitlesToOrder(draft, conversion.order, financialTitles);
-    // Nova regra: o pedido NÃO é liberado direto após a validação comercial. Ele nasce
-    // "Aguardando faturamento". A liberação para frete e a geração de contas a receber
-    // passam a acontecer quando o Financeiro/Faturamento registrar o faturamento/NF.
+    // Contas a receber e liberação do frete acontecem quando a NF for registrada.
     const finalOrder = conversion.order;
 
     upsertSimulation(conversion.simulation);
     linkedTitles.filter((title) => title.simulationId === draft.id).forEach(upsertFinancialTitle);
     upsertOrder(finalOrder);
     // Reaproveita o frete de preparação (gerado na aprovação do Gestor, sem orderId),
-    // vinculando-o ao pedido em vez de criar um novo registro duplicado. Como o pedido
-    // nasce liberado (Pedido confirmado), o frete já fica liberado para contratação —
-    // sem depender do faturamento.
+    // vinculando-o ao pedido em vez de criar um novo registro duplicado.
     const preparationFreight = freights.find(
       (freight) =>
         freight.id === `freight-${draft.id}` ||
@@ -696,13 +699,11 @@ function SimulationDetailPage() {
       }),
     );
     clearSavedSimulationFormDraft(draftStorageKey);
-    // §15 — Comercial validou o comprovante: Pedido criado, Frete liberado e
-    // Financeiro/Faturamento com pendência separada (frentes paralelas).
     // Comercial (dono): pedido criado com sucesso.
     addNotification({
       id: `not-${Date.now()}`,
       title: "Pedido criado com sucesso",
-      description: `${finalOrder.number} confirmado. Frete liberado; faturamento em paralelo.`,
+      description: `${finalOrder.number} confirmado. Agora o Faturista registra a NF.`,
       type: "success",
       createdAt: new Date().toISOString(),
       unread: true,
@@ -713,24 +714,24 @@ function SimulationDetailPage() {
       targetUserName: draft.owner,
       targetRole: "Comercial",
     });
-    // Financeiro/Faturamento: pedido confirmado, aguardando faturamento (paralelo).
-    addNotification({
-      id: `not-${Date.now()}-await-billing`,
-      title: "Pedido confirmado — aguardando faturamento",
-      description: `${finalOrder.number} aguarda o registro de faturamento/NF. Não bloqueia o frete.`,
-      type: "info",
-      createdAt: new Date().toISOString(),
-      unread: true,
-      entityType: "order",
-      entityId: finalOrder.id,
-      targetRole: "Financeiro",
+    (["Faturista", "Financeiro"] as const).forEach((targetRole) => {
+      addNotification({
+        id: `not-${Date.now()}-await-billing-${targetRole.toLowerCase()}`,
+        title: "Pedido aguardando NF",
+        description: `${finalOrder.number}: registre a NF e as parcelas. O frete só é liberado depois disso.`,
+        type: "warning",
+        createdAt: new Date().toISOString(),
+        unread: true,
+        entityType: "order",
+        entityId: finalOrder.id,
+        targetRole,
+      });
     });
-    // Frete/Logística: pedido confirmado, frete liberado para contratação.
     addNotification({
       id: `not-${Date.now()}-freight-order`,
-      title: "Frete liberado para contratação",
-      description: `${finalOrder.number}: pedido confirmado. O frete já pode ser contratado, sem esperar o faturamento.`,
-      type: "success",
+      title: "Pedido confirmado, aguardando NF",
+      description: `${finalOrder.number}: prepare transportadora, motorista e veículo. A contratação abre quando a NF for registrada.`,
+      type: "info",
       createdAt: new Date().toISOString(),
       unread: true,
       entityType: "order",
@@ -919,13 +920,8 @@ function SimulationDetailPage() {
               </p>
               {!paymentReadyForCommercialValidation ? (
                 <p className="text-muted-foreground">
-                  Ainda existe saldo pendente nesta negociação. O pedido só pode ser confirmado
-                  depois da quitação total com comprovante.
-                </p>
-              ) : draft.status === "Pagamento realizado" ? (
-                <p className="text-muted-foreground">
-                  Trava de quitação total removida temporariamente para teste. Confira o comprovante
-                  e confirme o pedido para seguir o fluxo.
+                  Ainda falta pagar parte da mercadoria. O pedido só pode ser confirmado depois que
+                  o Financeiro quitar o restante, com comprovante.
                 </p>
               ) : null}
             </div>
@@ -947,10 +943,9 @@ function SimulationDetailPage() {
 
       <ProgressStepper steps={STEPS} activeStep={step} onStepChange={setStep} />
 
-      {/* min-w-0 nos itens do grid: sem isso o item assume min-width:auto,
-          se recusa a encolher abaixo do conteúdo e a tabela larga de
-          produtos empurra a página inteira em vez de rolar por dentro. */}
-      <div className="grid min-w-0 gap-6 xl:grid-cols-[1fr_320px]">
+      {/* min-w-0: em telas menores a tabela larga rola por dentro em vez de
+          empurrar a página. A partir de lg vale a rolagem horizontal da área. */}
+      <div className="grid min-w-0 gap-6 lg:min-w-[964px] lg:grid-cols-[minmax(640px,1fr)_300px]">
         <Card className="min-w-0 shadow-card">
           <CardContent className="space-y-6 p-4 sm:p-6">
             {step === 0 && (
@@ -1019,6 +1014,7 @@ function ClientStep({
   isAdminUser: boolean;
   update: <K extends keyof Simulation>(key: K, value: Simulation[K]) => void;
 }) {
+  const { upsertClient, upsertSupplier } = useAppContext();
   const [catalogs, setCatalogs] = useState<OrderCatalogs>(() =>
     readLocalStorage(ORDER_CATALOG_STORAGE_KEY, createInitialOrderCatalogs(clients, suppliers)),
   );
@@ -1067,7 +1063,33 @@ function ClientStep({
     }
   }
 
+  function updateFinancial(patch: Partial<Simulation["financial"]>) {
+    update("financial", { ...draft.financial, ...patch });
+  }
+
+  // Sem gravar no cadastro oficial, o item sumia na atualização automática seguinte.
+  function persistCatalogItem(key: OrderCatalogKey, item: OrderCatalogItem, active = true) {
+    const city = item.city?.trim() ?? "";
+    const state = item.state?.trim().toUpperCase() ?? "";
+    if (key === "clients") {
+      const current = clients.find((client) => client.id === item.id);
+      upsertClient({
+        ...current,
+        id: item.id,
+        name: item.name,
+        city,
+        state,
+        unit: item.unit || current?.unit || businessUnits[0],
+        active,
+      });
+      return;
+    }
+    const current = suppliers.find((supplier) => supplier.id === item.id);
+    upsertSupplier({ ...current, id: item.id, name: item.name, city, state, active });
+  }
+
   function handleCatalogDelete(key: OrderCatalogKey, item: OrderCatalogItem) {
+    persistCatalogItem(key, item, false);
     if (key === "clients" && draft.client === item.name) {
       update("client", "");
       update("deliveryCity", "");
@@ -1111,6 +1133,16 @@ function ClientStep({
             </SelectContent>
           </Select>
         </Field>
+        <Field label="CEP de entrega">
+          <CepInput
+            value={draft.financial.deliveryCep ?? ""}
+            onValueChange={(deliveryCep) => updateFinancial({ deliveryCep })}
+            onAddressFound={(address) => {
+              update("deliveryCity", address.city);
+              update("deliveryState", address.state);
+            }}
+          />
+        </Field>
         <Field label="Cidade de entrega">
           <Input
             value={draft.deliveryCity}
@@ -1120,16 +1152,22 @@ function ClientStep({
         <Field label="UF">
           <Input
             value={draft.deliveryState}
-            onChange={(e) => update("deliveryState", e.target.value)}
+            maxLength={2}
+            onChange={(e) =>
+              update("deliveryState", e.target.value.replace(/[^a-zA-Z]/g, "").toUpperCase())
+            }
           />
         </Field>
         <Field label="Responsável">
           <Input value={isAdminUser ? draft.owner : currentUser?.name || draft.owner} disabled />
         </Field>
-        <Field label="Prazo">
-          <Input
-            value={draft.paymentCondition}
-            onChange={(e) => update("paymentCondition", e.target.value)}
+        <Field label="Prazo (dias de cada parcela)">
+          <InstallmentDaysInput
+            days={draft.financial.installmentDays}
+            onDaysChange={(installmentDays) => {
+              updateFinancial({ installmentDays });
+              update("paymentCondition", formatInstallmentDays(installmentDays));
+            }}
           />
         </Field>
         <Field label="Tipo de carga">
@@ -1211,6 +1249,7 @@ function ClientStep({
       <OrderCatalogCrud
         catalogs={catalogs}
         updateCatalog={updateCatalog}
+        onSave={persistCatalogItem}
         onUse={handleCatalogUse}
         onDelete={handleCatalogDelete}
         canDelete={isAdminUser}
@@ -1222,12 +1261,14 @@ function ClientStep({
 function OrderCatalogCrud({
   catalogs,
   updateCatalog,
+  onSave,
   onUse,
   onDelete,
   canDelete,
 }: {
   catalogs: OrderCatalogs;
   updateCatalog: (key: OrderCatalogKey, items: OrderCatalogItem[]) => void;
+  onSave: (key: OrderCatalogKey, item: OrderCatalogItem) => void;
   onUse: (key: OrderCatalogKey, item: OrderCatalogItem) => void;
   onDelete: (key: OrderCatalogKey, item: OrderCatalogItem) => void;
   canDelete: boolean;
@@ -1262,6 +1303,7 @@ function OrderCatalogCrud({
                   { key: "unit", label: "Unidade" },
                 ]}
                 updateCatalog={updateCatalog}
+                onSave={onSave}
                 onUse={onUse}
                 onDelete={onDelete}
                 canDelete={canDelete}
@@ -1278,6 +1320,7 @@ function OrderCatalogCrud({
                   { key: "state", label: "UF" },
                 ]}
                 updateCatalog={updateCatalog}
+                onSave={onSave}
                 onUse={onUse}
                 onDelete={onDelete}
                 canDelete={canDelete}
@@ -1296,6 +1339,7 @@ function CatalogEditor({
   items,
   fields,
   updateCatalog,
+  onSave,
   onUse,
   onDelete,
   canDelete,
@@ -1305,11 +1349,13 @@ function CatalogEditor({
   items: OrderCatalogItem[];
   fields: Array<{ key: OrderCatalogField; label: string }>;
   updateCatalog: (key: OrderCatalogKey, items: OrderCatalogItem[]) => void;
+  onSave: (key: OrderCatalogKey, item: OrderCatalogItem) => void;
   onUse: (key: OrderCatalogKey, item: OrderCatalogItem) => void;
   onDelete: (key: OrderCatalogKey, item: OrderCatalogItem) => void;
   canDelete: boolean;
 }) {
   const [form, setForm] = useState<OrderCatalogItem>({ id: "", name: "" });
+  const [cep, setCep] = useState("");
   const isEditing = Boolean(form.id);
 
   function setField(key: OrderCatalogField, value: string) {
@@ -1318,6 +1364,7 @@ function CatalogEditor({
 
   function clearForm() {
     setForm({ id: "", name: "" });
+    setCep("");
   }
 
   function saveItem() {
@@ -1329,7 +1376,7 @@ function CatalogEditor({
 
     const nextItem = {
       ...form,
-      id: form.id || `${catalogKey}-${Date.now()}`,
+      id: form.id || `${catalogKey === "clients" ? "cli" : "sup"}-${Date.now()}`,
       name,
     };
     const nextItems = isEditing
@@ -1337,6 +1384,7 @@ function CatalogEditor({
       : [...items, nextItem];
 
     updateCatalog(catalogKey, nextItems);
+    onSave(catalogKey, nextItem);
     onUse(catalogKey, nextItem);
     setForm(nextItem);
     toast.success("Cadastro salvo.");
@@ -1357,6 +1405,15 @@ function CatalogEditor({
     <div className="space-y-3 rounded-lg border border-border p-3">
       <p className="text-sm font-semibold">{title}</p>
       <div className="grid gap-3 md:grid-cols-4">
+        <Field label="CEP">
+          <CepInput
+            value={cep}
+            onValueChange={setCep}
+            onAddressFound={(address) =>
+              setForm((current) => ({ ...current, city: address.city, state: address.state }))
+            }
+          />
+        </Field>
         {fields.map((field) => (
           <Field key={field.key} label={field.label}>
             <Input
@@ -1452,20 +1509,22 @@ function ProductsStep({
   setDraft: React.Dispatch<React.SetStateAction<Simulation>>;
   catalog: Product[];
 }) {
-  const merchandiseCost = draft.products.reduce((sum, item) => sum + getProductCostTotal(item), 0);
-  const purchaseTotal = draft.purchaseItems.length
-    ? draft.purchaseItems.reduce((sum, item) => sum + item.value, 0)
-    : merchandiseCost;
-  const purchaseFactor = merchandiseCost > 0 ? purchaseTotal / merchandiseCost : 1;
+  const totals = getSimulationTotals(draft);
+  // PIS/COFINS por produto só existe quando a despesa usa a regra da planilha.
+  const usesProductTax = draft.expenseItems.some(
+    (item) => item.type === "PIS E COFINS" && item.calculationBase === "taxDifference",
+  );
+  const sortedCatalog = useMemo(() => {
+    const collator = new Intl.Collator("pt-BR", { sensitivity: "base", numeric: true });
+    return catalog
+      .filter((product) => product.active !== false && product.name.trim())
+      .sort((a, b) => collator.compare(a.name.trim(), b.name.trim()));
+  }, [catalog]);
 
   function roundNumber(value: number, digits = 2) {
     if (!Number.isFinite(value)) return 0;
     const factor = 10 ** digits;
     return Math.round(value * factor) / factor;
-  }
-
-  function numberInputValue(value: number, digits = 2) {
-    return roundNumber(value, digits);
   }
 
   function addProduct() {
@@ -1515,14 +1574,28 @@ function ProductsStep({
         return {
           ...p,
           costTotal: value,
-          costUnit: p.quantityTotal > 0 ? roundNumber(value / p.quantityTotal) : p.costUnit,
+          costUnit:
+            p.quantityTotal > 0
+              ? roundNumber(value / p.quantityTotal, UNIT_PRICE_DIGITS)
+              : p.costUnit,
         };
       }),
     }));
   }
 
+  // Zerar o campo devolve o preço NF ao cálculo automático.
   function updateProductInvoicePrice(id: string, value: number) {
-    updateProduct(id, { invoicePrice: value });
+    updateProduct(id, { invoicePrice: value > 0 ? value : undefined });
+  }
+
+  function updateProductTaxRate(id: string, value: number) {
+    setDraft((d) => ({
+      ...d,
+      financial: {
+        ...d.financial,
+        productTaxRates: { ...d.financial.productTaxRates, [id]: value },
+      },
+    }));
   }
 
   function updateProductSaleTotal(id: string, value: number) {
@@ -1533,7 +1606,10 @@ function ProductsStep({
         return {
           ...p,
           saleTotal: value,
-          saleUnit: p.quantityTotal > 0 ? roundNumber(value / p.quantityTotal) : p.saleUnit,
+          saleUnit:
+            p.quantityTotal > 0
+              ? roundNumber(value / p.quantityTotal, UNIT_PRICE_DIGITS)
+              : p.saleUnit,
         };
       }),
     }));
@@ -1549,7 +1625,10 @@ function ProductsStep({
         return {
           ...p,
           saleTotal,
-          saleUnit: p.quantityTotal > 0 ? roundNumber(saleTotal / p.quantityTotal) : p.saleUnit,
+          saleUnit:
+            p.quantityTotal > 0
+              ? roundNumber(saleTotal / p.quantityTotal, UNIT_PRICE_DIGITS)
+              : p.saleUnit,
         };
       }),
     }));
@@ -1566,7 +1645,10 @@ function ProductsStep({
         return {
           ...p,
           saleTotal,
-          saleUnit: p.quantityTotal > 0 ? roundNumber(saleTotal / p.quantityTotal) : p.saleUnit,
+          saleUnit:
+            p.quantityTotal > 0
+              ? roundNumber(saleTotal / p.quantityTotal, UNIT_PRICE_DIGITS)
+              : p.saleUnit,
         };
       }),
     }));
@@ -1582,7 +1664,10 @@ function ProductsStep({
         return {
           ...p,
           saleTotal,
-          saleUnit: p.quantityTotal > 0 ? roundNumber(saleTotal / p.quantityTotal) : p.saleUnit,
+          saleUnit:
+            p.quantityTotal > 0
+              ? roundNumber(saleTotal / p.quantityTotal, UNIT_PRICE_DIGITS)
+              : p.saleUnit,
         };
       }),
     }));
@@ -1626,6 +1711,9 @@ function ProductsStep({
                 <TableHead className="text-right">VALOR (R$)</TableHead>
                 <TableHead className="text-right">CUSTO TOTAL (R$)</TableHead>
                 <TableHead className="text-right">PREÇO NF</TableHead>
+                {usesProductTax ? (
+                  <TableHead className="text-right">PIS/COFINS (%)</TableHead>
+                ) : null}
                 <TableHead className="text-right">PREÇO VENDA (R$)</TableHead>
                 <TableHead className="text-right">VENDA TOTAL (R$)</TableHead>
                 <TableHead className="text-right">LUCRO BRUTO (R$)</TableHead>
@@ -1641,7 +1729,7 @@ function ProductsStep({
                 const grossProfit = saleTotal - costTotal;
                 const marginPercent = saleTotal > 0 ? (grossProfit / saleTotal) * 100 : 0;
                 const markupPercent = costTotal > 0 ? (saleTotal / costTotal - 1) * 100 : 0;
-                const invoicePrice = p.costUnit * purchaseFactor;
+                const invoicePrice = getInvoicePrice(p, totals);
 
                 return (
                   <TableRow key={p.id}>
@@ -1657,117 +1745,111 @@ function ProductsStep({
                       <ProductCombobox
                         value={p.product}
                         code={p.code}
-                        products={catalog}
+                        products={sortedCatalog}
                         onValueChange={(next) => updateProduct(p.id, { product: next })}
                         onSelect={(product) => selectFromCatalog(p.id, product)}
                         className="min-w-64"
                       />
                     </TableCell>
                     <TableCell className="text-right">
-                      <Input
-                        type="number"
-                        min={0}
+                      <NumberInput
                         value={p.boxes}
-                        onChange={(e) => updateProduct(p.id, { boxes: Number(e.target.value) })}
-                        className="ml-auto w-20 text-right"
+                        onValueChange={(boxes) => updateProduct(p.id, { boxes })}
+                        className="ml-auto w-24"
                       />
                     </TableCell>
                     <TableCell className="text-right">
-                      <Input
-                        type="number"
-                        min={0}
+                      <NumberInput
                         value={p.unitsPerBox}
-                        onChange={(e) =>
-                          updateProduct(p.id, { unitsPerBox: Number(e.target.value) })
-                        }
-                        className="ml-auto w-20 text-right"
+                        onValueChange={(unitsPerBox) => updateProduct(p.id, { unitsPerBox })}
+                        className="ml-auto w-20"
                       />
                     </TableCell>
                     <TableCell className="text-right">
-                      <Input
-                        type="number"
-                        min={0}
-                        step="1"
-                        value={numberInputValue(p.quantityTotal, 0)}
-                        onChange={(e) =>
-                          updateProduct(p.id, { quantityTotal: Number(e.target.value) })
-                        }
-                        className="ml-auto w-24 text-right"
+                      <NumberInput
+                        value={p.quantityTotal}
+                        onValueChange={(quantityTotal) => updateProduct(p.id, { quantityTotal })}
+                        className="ml-auto w-28"
                       />
                     </TableCell>
                     <TableCell className="text-right">
-                      <Input
-                        type="number"
-                        step="0.01"
+                      <NumberInput
+                        minDigits={2}
+                        maxDigits={UNIT_PRICE_DIGITS}
                         value={p.costUnit}
-                        onChange={(e) => updateProduct(p.id, { costUnit: Number(e.target.value) })}
-                        className="ml-auto w-24 text-right"
+                        onValueChange={(costUnit) => updateProduct(p.id, { costUnit })}
+                        className="ml-auto w-28"
                       />
                     </TableCell>
                     <TableCell className="text-right font-medium">
-                      <Input
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        value={numberInputValue(costTotal)}
-                        onChange={(e) => updateProductCostTotal(p.id, Number(e.target.value))}
-                        className="ml-auto w-28 text-right"
+                      <NumberInput
+                        minDigits={2}
+                        value={costTotal}
+                        onValueChange={(value) => updateProductCostTotal(p.id, value)}
+                        className="ml-auto w-32"
                       />
                     </TableCell>
                     <TableCell className="text-right font-medium">
-                      <Input
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        value={numberInputValue(p.invoicePrice ?? invoicePrice)}
-                        onChange={(e) => updateProductInvoicePrice(p.id, Number(e.target.value))}
-                        className="ml-auto w-24 text-right"
+                      <NumberInput
+                        minDigits={2}
+                        maxDigits={UNIT_PRICE_DIGITS}
+                        value={invoicePrice}
+                        onValueChange={(value) => updateProductInvoicePrice(p.id, value)}
+                        className="ml-auto w-28"
                       />
                     </TableCell>
+                    {usesProductTax ? (
+                      <TableCell className="text-right">
+                        <NumberInput
+                          minDigits={2}
+                          value={draft.financial.productTaxRates?.[p.id] ?? 0}
+                          onValueChange={(value) => updateProductTaxRate(p.id, value)}
+                          className="ml-auto w-24"
+                        />
+                      </TableCell>
+                    ) : null}
                     <TableCell className="text-right">
-                      <Input
-                        type="number"
-                        step="0.01"
+                      <NumberInput
+                        minDigits={2}
+                        maxDigits={UNIT_PRICE_DIGITS}
                         value={p.saleUnit}
-                        onChange={(e) => updateProduct(p.id, { saleUnit: Number(e.target.value) })}
-                        className="ml-auto w-24 text-right"
+                        onValueChange={(saleUnit) => updateProduct(p.id, { saleUnit })}
+                        className="ml-auto w-28"
                       />
                     </TableCell>
                     <TableCell className="text-right font-medium">
-                      <Input
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        value={numberInputValue(saleTotal)}
-                        onChange={(e) => updateProductSaleTotal(p.id, Number(e.target.value))}
-                        className="ml-auto w-28 text-right"
+                      <NumberInput
+                        minDigits={2}
+                        value={saleTotal}
+                        onValueChange={(value) => updateProductSaleTotal(p.id, value)}
+                        className="ml-auto w-32"
                       />
                     </TableCell>
                     <TableCell className="text-right font-medium">
-                      <Input
-                        type="number"
-                        step="0.01"
-                        value={numberInputValue(grossProfit)}
-                        onChange={(e) => updateProductGrossProfit(p.id, Number(e.target.value))}
-                        className="ml-auto w-28 text-right"
+                      <NumberInput
+                        minDigits={2}
+                        allowNegative
+                        value={grossProfit}
+                        onValueChange={(value) => updateProductGrossProfit(p.id, value)}
+                        className="ml-auto w-32"
                       />
                     </TableCell>
                     <TableCell className="text-right font-medium">
-                      <Input
-                        type="number"
-                        step="0.01"
-                        value={numberInputValue(marginPercent)}
-                        onChange={(e) => updateProductMarginPercent(p.id, Number(e.target.value))}
-                        className="ml-auto w-24 text-right"
+                      <NumberInput
+                        minDigits={2}
+                        allowNegative
+                        value={marginPercent}
+                        onValueChange={(value) => updateProductMarginPercent(p.id, value)}
+                        className="ml-auto w-24"
                       />
                     </TableCell>
                     <TableCell className="text-right font-medium">
-                      <Input
-                        type="number"
-                        step="0.01"
-                        value={numberInputValue(markupPercent)}
-                        onChange={(e) => updateProductMarkupPercent(p.id, Number(e.target.value))}
-                        className="ml-auto w-24 text-right"
+                      <NumberInput
+                        minDigits={2}
+                        allowNegative
+                        value={markupPercent}
+                        onValueChange={(value) => updateProductMarkupPercent(p.id, value)}
+                        className="ml-auto w-24"
                       />
                     </TableCell>
                     <TableCell>
@@ -1796,169 +1878,212 @@ function PurchaseStep({
   draft: Simulation;
   setDraft: React.Dispatch<React.SetStateAction<Simulation>>;
 }) {
-  const purchaseTotal = draft.purchaseItems.reduce((sum, item) => sum + item.value, 0);
-  const inferredDivisionTotal = useMemo(
-    () => inferPurchaseDivisionTotal(draft.purchaseItems, purchaseTotal),
-    [draft.purchaseItems, purchaseTotal],
-  );
-  const [divisionTotal, setDivisionTotal] = useState(inferredDivisionTotal);
-  const divisionBase = divisionTotal > 0 ? divisionTotal : purchaseTotal;
+  const totals = getSimulationTotals(draft);
+  const isAuto = draft.financial.invoiceMode === "auto";
+  const manualTotal = draft.purchaseItems.reduce((sum, item) => sum + item.value, 0);
 
-  function withComputedAllocation(items: PurchaseItem[], total = divisionBase) {
-    return items.map((item) => ({
-      ...item,
-      allocationPercent: getPurchaseShare(item, total),
-    }));
+  function withComputedAllocation(items: PurchaseItem[]) {
+    const total = items.reduce((sum, item) => sum + item.value, 0);
+    return items.map((item) => ({ ...item, allocationPercent: getPurchaseShare(item, total) }));
   }
 
-  function updateDivisionTotal(value: number) {
-    const nextTotal = Number.isFinite(value) ? value : 0;
-    setDivisionTotal(nextTotal);
-    setDraft((d) => ({ ...d, purchaseItems: withComputedAllocation(d.purchaseItems, nextTotal) }));
+  function setInvoiceMode(invoiceMode: "auto" | "manual") {
+    setDraft((d) => ({ ...d, financial: { ...d.financial, invoiceMode } }));
+  }
+
+  function updateItems(change: (items: PurchaseItem[]) => PurchaseItem[]) {
+    setDraft((d) => ({ ...d, purchaseItems: withComputedAllocation(change(d.purchaseItems)) }));
   }
 
   function addItem() {
-    const item: PurchaseItem = {
-      id: `pi-${Date.now()}`,
-      type: "Mercadoria",
-      document: "",
-      supplier: draft.supplier,
-      value: 0,
-      allocationPercent: 0,
-    };
-    setDraft((d) => ({
-      ...d,
-      purchaseItems: withComputedAllocation([...d.purchaseItems, item], divisionBase),
-    }));
+    updateItems((items) => [
+      ...items,
+      {
+        id: `pi-${Date.now()}`,
+        type: "Mercadoria",
+        document: "",
+        supplier: draft.supplier,
+        value: 0,
+        allocationPercent: 0,
+      },
+    ]);
   }
+
   function updateItem(id: string, patch: Partial<PurchaseItem>) {
-    setDraft((d) => ({
-      ...d,
-      purchaseItems: withComputedAllocation(
-        d.purchaseItems.map((i) => (i.id === id ? { ...i, ...patch } : i)),
-        divisionBase,
-      ),
-    }));
+    updateItems((items) => items.map((item) => (item.id === id ? { ...item, ...patch } : item)));
   }
+
   function remove(id: string) {
-    setDraft((d) => ({
-      ...d,
-      purchaseItems: withComputedAllocation(
-        d.purchaseItems.filter((i) => i.id !== id),
-        divisionBase,
-      ),
-    }));
+    updateItems((items) => items.filter((item) => item.id !== id));
   }
+
+  const commission = draft.expenseItems
+    .filter((item) => item.type === "Comissão")
+    .reduce((sum, item) => sum + getExpenseTotal(item, getExpenseBases(totals)), 0);
+  const composition = [
+    { label: "Custo da mercadoria", value: totals.merchandiseCost },
+    { label: "Comissão", value: commission },
+    {
+      label: "Metade do lucro líquido",
+      value: totals.purchaseTotal - totals.merchandiseCost - commission,
+    },
+  ];
 
   return (
     <div className="space-y-4">
       <SectionTitle
         title="NF e custos"
-        description="Registre NF, custo da mercadoria e complementos que fecham o custo da operação."
+        description="Define o valor total da NF, que forma o preço NF dos produtos e a base de Custo NF e STRINT."
       />
-      <div className="grid gap-4 md:grid-cols-2">
-        <Field label="VALOR TOTAL (R$)">
-          <Input
-            type="number"
-            min={0}
-            step="0.01"
-            value={divisionTotal}
-            onChange={(event) => updateDivisionTotal(Number(event.target.value))}
-          />
-        </Field>
-        <Field label="DIVISÃO">
-          <Input value="Calculada automaticamente: valor dividido pelo valor total" disabled />
-        </Field>
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Como calcular o valor da NF">
+        <Button
+          type="button"
+          variant={isAuto ? "default" : "outline"}
+          aria-pressed={isAuto}
+          onClick={() => setInvoiceMode("auto")}
+        >
+          Automático, como na planilha
+        </Button>
+        <Button
+          type="button"
+          variant={isAuto ? "outline" : "default"}
+          aria-pressed={!isAuto}
+          onClick={() => setInvoiceMode("manual")}
+        >
+          Informar valores à mão
+        </Button>
       </div>
-      {draft.purchaseItems.length === 0 ? (
-        <EmptyState
-          title="Sem NF/custos"
-          description="Adicione NF, custo mercadoria ou complemento de custo."
-        />
-      ) : (
-        <div className="overflow-hidden rounded-2xl border border-border">
+      {isAuto ? (
+        <div className="overflow-x-auto rounded-2xl border border-border">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Descrição</TableHead>
-                <TableHead>NF</TableHead>
-                <TableHead>Fornecedor</TableHead>
-                <TableHead className="text-right">VALORES (R$)</TableHead>
-                <TableHead className="text-right">VALOR TOTAL (R$)</TableHead>
-                <TableHead className="text-right">DIVISÃO (%)</TableHead>
-                <TableHead />
+                <TableHead>Composição da NF</TableHead>
+                <TableHead className="text-right">Valor (R$)</TableHead>
+                <TableHead className="text-right">Divisão (%)</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {draft.purchaseItems.map((item) => (
-                <TableRow key={item.id}>
-                  <TableCell>
-                    <Select
-                      value={item.type}
-                      onValueChange={(v) =>
-                        updateItem(item.id, { type: v as PurchaseItem["type"] })
-                      }
-                    >
-                      <SelectTrigger className="w-40">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {["Mercadoria", "Impostos", "Seguro", "Complemento", "Outros"].map((t) => (
-                          <SelectItem key={t} value={t}>
-                            {t}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+              {composition.map((row) => (
+                <TableRow key={row.label}>
+                  <TableCell>{row.label}</TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {formatCurrency(row.value)}
                   </TableCell>
-                  <TableCell>
-                    <Input
-                      value={item.document}
-                      onChange={(e) => updateItem(item.id, { document: e.target.value })}
-                    />
-                  </TableCell>
-                  <TableCell>
-                    <Input
-                      value={item.supplier}
-                      onChange={(e) => updateItem(item.id, { supplier: e.target.value })}
-                    />
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Input
-                      type="number"
-                      step="0.01"
-                      value={item.value}
-                      onChange={(e) => updateItem(item.id, { value: Number(e.target.value) })}
-                      className="ml-auto w-32 text-right"
-                    />
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Input
-                      type="number"
-                      min={0}
-                      step="0.01"
-                      value={divisionTotal}
-                      onChange={(event) => updateDivisionTotal(Number(event.target.value))}
-                      className="ml-auto w-32 text-right"
-                    />
-                  </TableCell>
-                  <TableCell className="text-right font-medium">
-                    {formatPercent(getPurchaseShare(item, divisionBase), 2)}
-                  </TableCell>
-                  <TableCell>
-                    <Button variant="ghost" size="icon" onClick={() => remove(item.id)}>
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
+                  <TableCell className="text-right tabular-nums">
+                    {formatPercent(
+                      totals.purchaseTotal > 0 ? (row.value / totals.purchaseTotal) * 100 : 0,
+                      2,
+                    )}
                   </TableCell>
                 </TableRow>
               ))}
+              <TableRow>
+                <TableCell className="font-semibold">Valor total da NF</TableCell>
+                <TableCell className="text-right font-semibold tabular-nums">
+                  {formatCurrency(totals.purchaseTotal)}
+                </TableCell>
+                <TableCell className="text-right font-semibold tabular-nums">
+                  {formatPercent(totals.purchaseTotal > 0 ? 100 : 0, 2)}
+                </TableCell>
+              </TableRow>
             </TableBody>
           </Table>
         </div>
+      ) : (
+        <>
+          {draft.purchaseItems.length === 0 ? (
+            <EmptyState
+              title="Sem NF/custos"
+              description="Sem linhas, o valor da NF fica igual ao custo da mercadoria. Adicione NF, custo ou complemento."
+            />
+          ) : (
+            <div className="overflow-x-auto rounded-2xl border border-border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Descrição</TableHead>
+                    <TableHead>NF</TableHead>
+                    <TableHead>Fornecedor</TableHead>
+                    <TableHead className="text-right">VALORES (R$)</TableHead>
+                    <TableHead className="text-right">DIVISÃO (%)</TableHead>
+                    <TableHead />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {draft.purchaseItems.map((item) => (
+                    <TableRow key={item.id}>
+                      <TableCell>
+                        <Select
+                          value={item.type}
+                          onValueChange={(v) =>
+                            updateItem(item.id, { type: v as PurchaseItem["type"] })
+                          }
+                        >
+                          <SelectTrigger className="w-40">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {["Mercadoria", "Impostos", "Seguro", "Complemento", "Outros"].map(
+                              (t) => (
+                                <SelectItem key={t} value={t}>
+                                  {t}
+                                </SelectItem>
+                              ),
+                            )}
+                          </SelectContent>
+                        </Select>
+                      </TableCell>
+                      <TableCell>
+                        <Input
+                          value={item.document}
+                          onChange={(e) => updateItem(item.id, { document: e.target.value })}
+                          className="min-w-24"
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <Input
+                          value={item.supplier}
+                          onChange={(e) => updateItem(item.id, { supplier: e.target.value })}
+                          className="min-w-40"
+                        />
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <CurrencyInput
+                          value={item.value}
+                          onValueChange={(value) => updateItem(item.id, { value })}
+                          className="ml-auto w-40"
+                        />
+                      </TableCell>
+                      <TableCell className="text-right font-medium">
+                        {formatPercent(getPurchaseShare(item, manualTotal), 2)}
+                      </TableCell>
+                      <TableCell>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label="Remover linha"
+                          onClick={() => remove(item.id)}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Button variant="outline" onClick={addItem}>
+              <Plus /> Adicionar NF/custo
+            </Button>
+            <p className="text-sm font-semibold">
+              Valor total da NF: {formatCurrency(totals.purchaseTotal)}
+            </p>
+          </div>
+        </>
       )}
-      <Button variant="outline" onClick={addItem}>
-        <Plus /> Adicionar NF/custo
-      </Button>
     </div>
   );
 }
@@ -1972,11 +2097,7 @@ function ExpensesStep({
 }) {
   const [expandedExpenseId, setExpandedExpenseId] = useState<string | null>(null);
   const totals = getSimulationTotals(draft);
-  const bases = {
-    revenue: totals.revenue,
-    purchaseTotal: totals.purchaseTotal,
-    grossProfit: totals.grossProfit,
-  };
+  const bases = getExpenseBases(totals);
 
   function updateItem(id: string, patch: Partial<ExpenseItem>) {
     setDraft((d) => ({
@@ -2050,6 +2171,7 @@ function ExpensesStep({
                 <TableHead>TIPO</TableHead>
                 <TableHead>BASE</TableHead>
                 <TableHead className="text-right">VALOR</TableHead>
+                <TableHead className="text-right">TOTAL (R$)</TableHead>
                 <TableHead className="text-right">DETALHE</TableHead>
               </TableRow>
             </TableHeader>
@@ -2105,17 +2227,35 @@ function ExpensesStep({
                             <SelectItem value="revenue">VENDA TOTAL (R$)</SelectItem>
                             <SelectItem value="purchaseTotal">NF / VALORES (R$)</SelectItem>
                             <SelectItem value="grossProfit">LUCRO BRUTO (R$)</SelectItem>
+                            {item.type === "PIS E COFINS" ? (
+                              <SelectItem value="taxDifference">VENDA − NF, por produto</SelectItem>
+                            ) : null}
                           </SelectContent>
                         </Select>
                       </TableCell>
                       <TableCell className="text-right">
-                        <Input
-                          type="number"
-                          step="0.01"
-                          value={item.value}
-                          onChange={(e) => updateItem(item.id, { value: Number(e.target.value) })}
-                          className="ml-auto w-32 text-right"
-                        />
+                        {item.calculationType === "percentage" &&
+                        item.calculationBase === "taxDifference" ? (
+                          <span className="text-xs text-muted-foreground">
+                            Informe a % na etapa Produtos
+                          </span>
+                        ) : item.calculationType === "percentage" ? (
+                          <PercentageInput
+                            value={item.value}
+                            maxDigits={4}
+                            onValueChange={(value) => updateItem(item.id, { value })}
+                            className="ml-auto w-36"
+                          />
+                        ) : (
+                          <CurrencyInput
+                            value={item.value}
+                            onValueChange={(value) => updateItem(item.id, { value })}
+                            className="ml-auto w-36"
+                          />
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right font-medium tabular-nums">
+                        {formatCurrency(expenseTotal)}
                       </TableCell>
                       <TableCell className="text-right">
                         {canDetail ? (
@@ -2139,7 +2279,7 @@ function ExpensesStep({
                     </TableRow>
                     {canDetail && expandedExpenseId === item.id ? (
                       <TableRow key={`${item.id}-details`}>
-                        <TableCell colSpan={5} className="bg-muted/20">
+                        <TableCell colSpan={6} className="bg-muted/20">
                           <div className="space-y-3 rounded-xl border border-border p-3">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div>
@@ -2169,7 +2309,7 @@ function ExpensesStep({
                                 {(item.allocations ?? []).map((allocation) => (
                                   <div
                                     key={allocation.id}
-                                    className="grid gap-2 rounded-lg border border-border p-2 md:grid-cols-[1.3fr_110px_100px_150px_1fr_auto]"
+                                    className="grid gap-2 rounded-lg border border-border p-2 md:grid-cols-[1.3fr_140px_110px_150px_1fr_auto]"
                                   >
                                     <Input
                                       value={allocation.receiver}
@@ -2180,24 +2320,16 @@ function ExpensesStep({
                                         })
                                       }
                                     />
-                                    <Input
-                                      type="number"
-                                      step="0.01"
+                                    <CurrencyInput
                                       value={allocation.amount}
-                                      onChange={(event) =>
-                                        updateAllocation(item, allocation.id, {
-                                          amount: Number(event.target.value),
-                                        })
+                                      onValueChange={(amount) =>
+                                        updateAllocation(item, allocation.id, { amount })
                                       }
                                     />
-                                    <Input
-                                      type="number"
-                                      step="0.01"
+                                    <PercentageInput
                                       value={allocation.percent ?? 0}
-                                      onChange={(event) =>
-                                        updateAllocation(item, allocation.id, {
-                                          percent: Number(event.target.value),
-                                        })
+                                      onValueChange={(percent) =>
+                                        updateAllocation(item, allocation.id, { percent })
                                       }
                                     />
                                     <Select
@@ -2273,7 +2405,7 @@ function FinancialStep({
   const installments = draft.financial.installmentDays.length
     ? draft.financial.installmentDays
     : [0];
-  const installmentBaseAmount = totals.revenue / installments.length;
+  const installmentAmounts = splitInstallments(totals.revenue, installments.length);
 
   function update<K extends keyof Simulation["financial"]>(
     key: K,
@@ -2289,16 +2421,14 @@ function FinancialStep({
       />
       <div className="grid gap-4 md:grid-cols-2">
         <Field label="PRAZO">
-          <Input
-            value={draft.financial.installmentDays.join(", ")}
-            onChange={(e) =>
-              update(
-                "installmentDays",
-                e.target.value
-                  .split(",")
-                  .map((v) => Number(v.trim()))
-                  .filter((v) => !Number.isNaN(v)),
-              )
+          <InstallmentDaysInput
+            days={draft.financial.installmentDays}
+            onDaysChange={(installmentDays) =>
+              setDraft((d) => ({
+                ...d,
+                paymentCondition: formatInstallmentDays(installmentDays),
+                financial: { ...d.financial, installmentDays },
+              }))
             }
           />
         </Field>
@@ -2329,11 +2459,9 @@ function FinancialStep({
           />
         </Field>
         <Field label="DESCONTO (%)">
-          <Input
-            type="number"
-            step="0.1"
+          <PercentageInput
             value={draft.financial.discountPercent}
-            onChange={(e) => update("discountPercent", Number(e.target.value))}
+            onValueChange={(value) => update("discountPercent", Math.min(100, value))}
           />
         </Field>
       </div>
@@ -2348,7 +2476,15 @@ function FinancialStep({
         <CardHeader>
           <CardTitle className="text-base">Resumo das parcelas</CardTitle>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-3">
+          <div className="grid gap-2 rounded-xl bg-muted/40 p-3 text-sm sm:grid-cols-3">
+            <Row label="Venda dos produtos" value={formatCurrency(totals.subtotal)} />
+            <Row
+              label="Desconto"
+              value={formatCurrency(totals.discountAmount ? -totals.discountAmount : 0)}
+            />
+            <Row label="Total a receber" value={formatCurrency(totals.revenue)} bold />
+          </div>
           <div className="overflow-hidden rounded-xl border border-border">
             <Table>
               <TableHeader>
@@ -2362,11 +2498,7 @@ function FinancialStep({
               </TableHeader>
               <TableBody>
                 {installments.map((days, index) => {
-                  const isLast = index === installments.length - 1;
-                  const previousTotal = roundCurrency(installmentBaseAmount) * index;
-                  const amount = isLast
-                    ? roundCurrency(totals.revenue - previousTotal)
-                    : roundCurrency(installmentBaseAmount);
+                  const amount = installmentAmounts[index];
                   return (
                     <TableRow key={`${days}-${index}`}>
                       <TableCell>{index + 1}</TableCell>
@@ -2660,20 +2792,11 @@ function SummarySidebar({
   draft: Simulation;
   totals: ReturnType<typeof getSimulationTotals>;
 }) {
-  const expenseBases = {
-    revenue: totals.revenue,
-    purchaseTotal: totals.purchaseTotal,
-    grossProfit: totals.grossProfit,
-  };
+  const expenseBases = getExpenseBases(totals);
   const expenseBreakdown = draft.expenseItems.map((item) => ({
     name: item.type,
     value: getExpenseTotal(item, expenseBases),
-    percent:
-      item.calculationType === "percentage"
-        ? item.value
-        : totals.revenue > 0
-          ? (item.value / totals.revenue) * 100
-          : 0,
+    percent: totals.revenue > 0 ? (getExpenseTotal(item, expenseBases) / totals.revenue) * 100 : 0,
   }));
   const expensePercentTotal = expenseBreakdown.reduce((sum, item) => sum + item.percent, 0);
   return (
@@ -2683,7 +2806,11 @@ function SummarySidebar({
           <CardTitle>Resumo da planilha</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3 text-sm">
+          {totals.discountAmount > 0 ? (
+            <Row label="DESCONTO (R$)" value={formatCurrency(-totals.discountAmount)} />
+          ) : null}
           <Row label="VENDA TOTAL (R$)" value={formatCurrency(totals.revenue)} />
+          <Row label="NF TOTAL (R$)" value={formatCurrency(totals.purchaseTotal)} />
           <Row label="CUSTO TOTAL (R$)" value={formatCurrency(totals.merchandiseCost)} />
           <Row label="DESPESAS (R$)" value={formatCurrency(totals.expenses)} />
           <Row label="LUCRO BRUTO (R$)" value={formatCurrency(totals.grossProfit)} />
@@ -2745,6 +2872,12 @@ function SummarySidebar({
       </Card>
     </aside>
   );
+}
+
+function formatInstallmentDays(days: number[]) {
+  if (days.length === 0) return "";
+  if (days.length === 1 && days[0] === 0) return "À vista";
+  return `${days.join("/")} dias`;
 }
 
 function SectionTitle({ title, description }: { title: string; description: string }) {

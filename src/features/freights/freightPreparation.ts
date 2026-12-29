@@ -1,4 +1,4 @@
-import type { FinancialTitle, FreightRecord, Order } from "@/data/types";
+import type { FreightRecord, Order } from "@/data/types";
 import { isOrderFinanciallyReleased } from "@/features/finance/financialTitleHelpers";
 
 /**
@@ -35,35 +35,22 @@ export function isFutureOperation(freight: FreightRecord): boolean {
 
 /**
  * A execução do frete (contratar, gerar link/PIN, carregar, rodar, finalizar)
- * só é liberada quando o pedido existe E está financeiramente liberado
- * (faturado/liberado, conforme a regra vigente de faturamento).
+ * só é liberada quando o pedido existe E a NF dele já foi registrada.
  */
-export function canExecuteFreight(
-  freight: FreightRecord,
-  order: Order | undefined,
-  titles: FinancialTitle[],
-): boolean {
+export function canExecuteFreight(freight: FreightRecord, order: Order | undefined): boolean {
   if (isPreparationFreight(freight)) return false;
-  return isOrderFinanciallyReleased(order, titles);
+  return isOrderFinanciallyReleased(order);
 }
 
 /**
  * O link/PIN do motorista NUNCA pode ser gerado antes da liberação operacional.
  * (Os demais gates de documentos continuam sendo aplicados na própria tela.)
  */
-export function canGenerateDriverLink(
-  freight: FreightRecord,
-  order: Order | undefined,
-  titles: FinancialTitle[],
-): boolean {
-  return canExecuteFreight(freight, order, titles);
+export function canGenerateDriverLink(freight: FreightRecord, order: Order | undefined): boolean {
+  return canExecuteFreight(freight, order);
 }
 
-export function getFreightBucket(
-  freight: FreightRecord,
-  order: Order | undefined,
-  titles: FinancialTitle[],
-): FreightBucket {
+export function getFreightBucket(freight: FreightRecord, order: Order | undefined): FreightBucket {
   if (
     freight.status === "delivered" ||
     freight.status === "returned" ||
@@ -80,7 +67,7 @@ export function getFreightBucket(
   ) {
     return "in_progress";
   }
-  if (canExecuteFreight(freight, order, titles)) return "released";
+  if (canExecuteFreight(freight, order)) return "released";
   return "preparation";
 }
 
@@ -91,24 +78,13 @@ export const FREIGHT_BUCKET_LABEL: Record<FreightBucket, string> = {
   finished: "Finalizados",
 };
 
-/**
- * Rótulo curto do estágio de preparação, deixando explícito por que o frete
- * ainda está bloqueado para execução.
- */
-export function getPreparationStageLabel(freight: FreightRecord, order: Order | undefined): string {
-  if (!freight.orderId || !order) {
-    return "Em preparação • aguardando pagamento";
-  }
-  return "Em preparação • aguardando faturamento";
-}
-
 /** Mensagem de bloqueio de execução para a preparação. */
 export function getPreparationBlockedReason(
   freight: FreightRecord,
   order: Order | undefined,
 ): string {
   if (!freight.orderId || !order) {
-    return "Operação em preparação: ainda não virou pedido. Bloqueada para execução até o pagamento, a validação comercial e a criação do pedido.";
+    return "O Gestor aprovou a simulação, mas ela só vira pedido depois que o Financeiro pagar a negociação e o Comercial conferir o comprovante.";
   }
-  return "Pedido criado, aguardando faturamento/NF. Bloqueada para execução até a liberação financeira.";
+  return "O pedido foi criado e aguarda a NF. O frete é liberado assim que o Faturista registrar a nota.";
 }

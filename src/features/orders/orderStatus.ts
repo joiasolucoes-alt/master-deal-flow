@@ -1,18 +1,16 @@
-import type { FinancialTitle, Order } from "@/data/types";
+import type { Order } from "@/data/types";
 import {
   getFreightReleaseStatusLabel,
   isOrderFinanciallyReleased,
 } from "@/features/finance/financialTitleHelpers";
 
 /**
- * Status separados por área (fix: separate freight release from financial invoicing).
+ * Status separados por área.
  *
  * Um mesmo Pedido tem, ao mesmo tempo, dimensões independentes:
  * - GERAL/operacional  -> order.status ("Pedido confirmado" → "Em rota" → "Entregue").
- * - FRETE              -> liberado assim que o pedido é confirmado (não depende de NF).
- * - FATURAMENTO        -> frente paralela do Financeiro, derivada do billingProgress.
- *
- * O faturamento NÃO bloqueia o frete: é apenas informação de acompanhamento.
+ * - FRETE              -> liberado quando a NF do pedido é registrada.
+ * - FATURAMENTO        -> derivado do billingProgress e do número da NF.
  */
 
 export type OrderBillingStatus = "pending" | "partial" | "invoiced";
@@ -43,17 +41,13 @@ export function getOrderBillingLabel(order: Order): string {
 }
 
 /**
- * Rótulo do status de FRETE (liberação para contratação). Reaproveita a regra
- * financeira, que já trata "Pedido confirmado" como liberado.
+ * Rótulo do status de FRETE (liberação para contratação).
  */
-export function getOrderFreightLabel(order: Order | undefined, titles: FinancialTitle[]): string {
-  return getFreightReleaseStatusLabel(order, titles);
+export function getOrderFreightLabel(order: Order | undefined): string {
+  return getFreightReleaseStatusLabel(order);
 }
 
-/** O frete já pode ser contratado? (não depende de faturamento). */
-export function isFreightReleasedForOrder(
-  order: Order | undefined,
-  titles: FinancialTitle[],
-): boolean {
-  return isOrderFinanciallyReleased(order, titles);
+/** O frete já pode ser contratado? Depende da NF registrada. */
+export function isFreightReleasedForOrder(order: Order | undefined): boolean {
+  return isOrderFinanciallyReleased(order);
 }

@@ -151,7 +151,8 @@ export interface ExpenseItem {
     | "Seguro"
     | "Outros";
   calculationType: "fixed" | "percentage";
-  calculationBase?: "revenue" | "purchaseTotal" | "grossProfit";
+  /** `taxDifference`: alíquota de cada produto sobre (venda − preço NF), como na planilha. */
+  calculationBase?: "revenue" | "purchaseTotal" | "grossProfit" | "taxDifference";
   value: number;
   allocations?: ExpenseAllocation[];
 }
@@ -180,6 +181,15 @@ export interface FinancialData {
   account: string;
   discountPercent: number;
   notes: string;
+  /**
+   * Como o valor da NF é formado. `auto` usa a regra da planilha de pedidos,
+   * `manual` soma as linhas de NF/Custos. Ausente = simulação antiga, que mantém
+   * o cálculo com que foi aprovada.
+   */
+  invoiceMode?: "auto" | "manual";
+  /** Alíquota de PIS/COFINS (%) por id de produto da simulação. */
+  productTaxRates?: Record<string, number>;
+  deliveryCep?: string;
 }
 
 export type LoadMode = "Carga fechada" | "Compartilhada";

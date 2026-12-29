@@ -4,7 +4,8 @@ import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 
-const MAX_RESULTS = 30;
+/** Quantos itens entram por vez; o resto carrega conforme a rolagem. */
+const PAGE_SIZE = 60;
 
 function normalize(value: string) {
   return value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -43,54 +44,60 @@ export function ProductCombobox({
 }: ProductComboboxProps) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  // Só filtra depois que a pessoa digita: entrar num campo já preenchido
+  // mostra o catálogo inteiro, para dar para trocar de produto.
+  const [hasTyped, setHasTyped] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const listRef = useRef<HTMLDivElement>(null);
 
   const results = useMemo(() => {
-    const query = normalize(value.trim());
-    if (!query) return [];
-    return products
-      .filter((product) => product.active !== false)
-      .filter(
-        (product) =>
-          normalize(product.name).includes(query) || normalize(product.code).includes(query),
-      )
-      .slice(0, MAX_RESULTS);
-  }, [products, value]);
+    if (!open) return [];
+    const terms = hasTyped ? normalize(value).split(/\s+/).filter(Boolean) : [];
+    if (terms.length === 0) return products;
+    return products.filter((product) => {
+      const text = normalize(`${product.name} ${product.code}`);
+      return terms.every((term) => text.includes(term));
+    });
+  }, [hasTyped, open, products, value]);
+  const visibleResults = results.slice(0, visibleCount);
 
   // A lista muda a cada tecla; sem isso o destaque poderia apontar para um
   // índice que não existe mais.
   useEffect(() => {
-    setActiveIndex(0);
-  }, [value]);
+    setActiveIndex(hasTyped && value.trim() ? 0 : -1);
+    setVisibleCount(PAGE_SIZE);
+  }, [hasTyped, open, value]);
 
-  // Com a lista cheia (até 30 itens), navegar de seta passava do que está
+  // Com a lista cheia, navegar de seta passava do que está
   // visível — o destaque sumia para fora do painel.
   useEffect(() => {
+    if (activeIndex < 0) return;
     const item = listRef.current?.children[activeIndex];
     item?.scrollIntoView({ block: "nearest" });
   }, [activeIndex]);
 
-  const isOpen = open && results.length > 0;
+  const isOpen = open && (results.length > 0 || (hasTyped && Boolean(value.trim())));
 
   function choose(product: Product) {
     onSelect(product);
     setOpen(false);
+    setHasTyped(false);
   }
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
-    if (!isOpen) return;
+    if (!isOpen || visibleResults.length === 0) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      setActiveIndex((current) => (current + 1) % results.length);
+      setActiveIndex((current) => (current + 1) % visibleResults.length);
       return;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
-      setActiveIndex((current) => (current - 1 + results.length) % results.length);
+      setActiveIndex((current) => (current <= 0 ? visibleResults.length - 1 : current - 1));
       return;
     }
     if (event.key === "Enter") {
-      const product = results[activeIndex];
+      const product = visibleResults[activeIndex];
       if (product) {
         event.preventDefault();
         choose(product);
@@ -109,9 +116,14 @@ export function ProductCombobox({
           value={value}
           onChange={(event) => {
             onValueChange(event.target.value);
+            setHasTyped(true);
             setOpen(true);
           }}
-          onFocus={() => setOpen(true)}
+          onFocus={() => {
+            setHasTyped(false);
+            setOpen(true);
+          }}
+          onBlur={() => setOpen(false)}
           onKeyDown={handleKeyDown}
           placeholder={placeholder ?? "Nome do produto"}
           className={className}
@@ -131,9 +143,26 @@ export function ProductCombobox({
         // linha no meio da palavra.
         onOpenAutoFocus={(event) => event.preventDefault()}
         onCloseAutoFocus={(event) => event.preventDefault()}
+        // Barra de rolagem e área vazia do painel também não podem tirar o foco.
+        onMouseDown={(event) => event.preventDefault()}
       >
-        <div ref={listRef} className="max-h-64 overflow-y-auto" role="listbox">
-          {results.map((product, index) => (
+        <p className="px-2 py-1 text-xs text-muted-foreground">
+          {results.length === 0
+            ? "Nenhum produto do catálogo com esse nome. O texto digitado será mantido."
+            : `${results.length} produto${results.length === 1 ? "" : "s"}, em ordem alfabética`}
+        </p>
+        <div
+          ref={listRef}
+          className="max-h-64 overflow-y-auto"
+          role="listbox"
+          onScroll={(event) => {
+            const { scrollTop, clientHeight, scrollHeight } = event.currentTarget;
+            if (scrollTop + clientHeight > scrollHeight - 120 && visibleCount < results.length) {
+              setVisibleCount((current) => current + PAGE_SIZE);
+            }
+          }}
+        >
+          {visibleResults.map((product, index) => (
             <button
               key={product.id}
               type="button"

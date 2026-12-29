@@ -6,7 +6,7 @@ import type {
   RealizedResultRecord,
   Simulation,
 } from "@/data/types";
-import { getExpenseTotal, getSimulationTotals } from "@/lib/calculations";
+import { getExpenseBases, getExpenseTotal, getSimulationTotals } from "@/lib/calculations";
 
 const DEFAULT_COMMISSION_PERCENT = 2.5;
 
@@ -264,6 +264,10 @@ export function reopenRealizedResultRecord(
   };
 }
 
+export function isCommissionPayable(title: FinancialTitle) {
+  return title.type === "payable" && title.kind === "commission";
+}
+
 function buildRealizedResult({
   order,
   simulation,
@@ -279,7 +283,10 @@ function buildRealizedResult({
 }): RealizedOrderResult {
   const activeFinancialTitles = financialTitles.filter((title) => title.status !== "cancelled");
   const receivables = activeFinancialTitles.filter((title) => title.type === "receivable");
-  const payables = activeFinancialTitles.filter((title) => title.type === "payable");
+  // A comissão é a última etapa: entra só em commissionTotal e não segura o fechamento.
+  const payables = activeFinancialTitles.filter(
+    (title) => title.type === "payable" && !isCommissionPayable(title),
+  );
   const receivableAmount = receivables.length
     ? sumBy(receivables, (title) => title.amount)
     : order.totalValue;
@@ -319,16 +326,7 @@ function buildRealizedResult({
   const deliveryCompleted =
     order.status === "Entregue" || deliveries.some((delivery) => delivery.status === "delivered");
   const financialCompleted = billingProgress >= 99.99 && paymentProgress >= 99.99;
-  const expenseBases = simulation
-    ? (() => {
-        const totals = getSimulationTotals(simulation);
-        return {
-          revenue: totals.revenue,
-          purchaseTotal: totals.purchaseTotal,
-          grossProfit: totals.grossProfit,
-        };
-      })()
-    : undefined;
+  const expenseBases = simulation ? getExpenseBases(getSimulationTotals(simulation)) : undefined;
 
   return {
     orderId: order.id,

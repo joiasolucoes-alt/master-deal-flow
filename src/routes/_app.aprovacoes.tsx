@@ -468,14 +468,14 @@ function ApprovalDetails({
         </div>
       </CardHeader>
       <CardContent className="space-y-6">
-        <div className="grid gap-3 md:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-4">
           <KV label="Receita" value={formatCurrency(totals.revenue)} />
           <KV label="Custo" value={formatCurrency(totals.merchandiseCost)} />
           <KV label="Despesas" value={formatCurrency(totals.expenses)} />
           <KV label="Lucro líquido" value={formatCurrency(totals.netProfit)} highlight />
         </div>
 
-        <div className="grid gap-3 md:grid-cols-3">
+        <div className="grid gap-3 xl:grid-cols-3">
           <KV label="Margem" value={formatPercent(totals.marginPercent)} highlight />
           <KV label="Condição" value={simulation.paymentCondition} />
           <KV label="Prazo de entrega" value={formatDateTime(simulation.deliveryDate)} />

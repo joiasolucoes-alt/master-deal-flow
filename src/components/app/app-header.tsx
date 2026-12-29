@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useAppContext } from "@/features/app/app-context";
+import { formatDateTime } from "@/lib/format";
 import { ThemeToggle } from "@/components/app/theme-toggle";
 import { UserAvatar } from "@/components/app/user-avatar";
 import { useAppStore } from "@/store/useAppStore";
@@ -103,7 +104,10 @@ export function AppHeader() {
   }, [auth.hasAccess, setNotifications, user]);
 
   const visibleNotifications = useMemo(
-    () => notifications.filter((item) => notificationTargetsUser(item, user)),
+    () =>
+      notifications
+        .filter((item) => notificationTargetsUser(item, user))
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
     [notifications, user],
   );
   const unread = visibleNotifications.filter((item) => item.unread).length;
@@ -281,8 +285,13 @@ export function AppHeader() {
                 ) : null}
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-96 max-w-[90vw] rounded-2xl p-2">
-              <DropdownMenuLabel>Notificações</DropdownMenuLabel>
+            <DropdownMenuContent
+              align="end"
+              className="max-h-[70dvh] w-96 max-w-[90vw] overflow-y-auto rounded-2xl p-2"
+            >
+              <DropdownMenuLabel>
+                Notificações{unread ? ` (${unread} não lidas)` : ""}
+              </DropdownMenuLabel>
               <DropdownMenuSeparator />
               {visibleNotifications.length ? (
                 visibleNotifications.map((item) => (
@@ -294,12 +303,24 @@ export function AppHeader() {
                     }}
                     className="items-start rounded-xl px-3 py-3"
                   >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-start justify-between gap-2">
                         <span className="font-medium text-foreground">{item.title}</span>
-                        {item.unread ? <span className="h-2 w-2 rounded-full bg-primary" /> : null}
+                        {item.unread ? (
+                          <span
+                            role="img"
+                            aria-label="Não lida"
+                            className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-primary"
+                          />
+                        ) : null}
                       </div>
                       <p className="text-sm text-muted-foreground">{item.description}</p>
+                      <p className="flex flex-wrap justify-between gap-x-3 text-xs text-muted-foreground">
+                        <span className="font-medium text-foreground">
+                          {getNotificationResponsible(item)}
+                        </span>
+                        <time dateTime={item.createdAt}>{formatDateTime(item.createdAt)}</time>
+                      </p>
                     </div>
                   </DropdownMenuItem>
                 ))
@@ -349,6 +370,20 @@ export function AppHeader() {
       </div>
     </header>
   );
+}
+
+const ROLE_AREA: Partial<Record<UserRole, string>> = {
+  Frete: "Logística",
+  Faturista: "Faturamento",
+  Negociações: "Gestor",
+};
+
+/** Quem precisa agir: a área e, quando houver, a pessoa. */
+function getNotificationResponsible(item: NotificationItem) {
+  const role = normalizeNotificationTargetRole(item.targetRole);
+  const area = role ? (ROLE_AREA[role] ?? role) : undefined;
+  const parts = [area, item.targetUserName].filter(Boolean);
+  return `Para: ${parts.length ? parts.join(", ") : "Administração"}`;
 }
 
 function rowToNotification(row: NotificationRow): NotificationItem {
