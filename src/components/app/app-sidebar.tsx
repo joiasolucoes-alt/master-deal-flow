@@ -31,7 +31,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useAppContext } from "@/features/app/app-context";
-import { hasPermission, type Permission } from "@/lib/permissions";
+import { canOperateFinance, hasPermission, type Permission } from "@/lib/permissions";
+import { FINANCE_VIEWS, getDefaultFinanceView } from "@/features/finance/financeViews";
 
 function isNavigationItemActive(currentPath: string, itemPath: string) {
   if (itemPath === "/dashboard") return currentPath === itemPath;
@@ -99,6 +100,7 @@ export function AppSidebar() {
     select: (state) => (state.location.search as { ver?: string }).ver,
   });
   const { auth } = useAppContext();
+  const financeView = currentView ?? getDefaultFinanceView(canOperateFinance(auth.user));
   const { state, toggleSidebar } = useSidebar();
   const collapsed = state === "collapsed";
   const visibleNavigation = navigation.filter((item) => hasPermission(auth.user, item.permission));
@@ -128,7 +130,7 @@ export function AppSidebar() {
         </div>
       </SidebarHeader>
 
-      <SidebarContent className="px-2">
+      <SidebarContent className="px-2 [scrollbar-color:var(--sidebar-border)_transparent] [scrollbar-width:thin]">
         <SidebarMenu>
           {visibleNavigation.map((item) => {
             const active = isNavigationItemActive(currentPath, item.to);
@@ -150,6 +152,23 @@ export function AppSidebar() {
                     <span>{item.title}</span>
                   </Link>
                 </SidebarMenuButton>
+                {item.to === "/financeiro" && active ? (
+                  <SidebarMenuSub>
+                    {FINANCE_VIEWS.map((entry) => (
+                      <SidebarMenuSubItem key={entry.value}>
+                        <SidebarMenuSubButton
+                          asChild
+                          isActive={financeView === entry.value}
+                          className="h-auto min-h-7 py-1 [&>span:last-child]:whitespace-normal"
+                        >
+                          <Link to="/financeiro" search={{ ver: entry.value }}>
+                            <span>{entry.title}</span>
+                          </Link>
+                        </SidebarMenuSubButton>
+                      </SidebarMenuSubItem>
+                    ))}
+                  </SidebarMenuSub>
+                ) : null}
                 {item.to === "/fretes" && active ? (
                   <SidebarMenuSub>
                     {freightSubmenu

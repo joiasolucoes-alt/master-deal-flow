@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { parseISO } from "date-fns";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import {
   Bar,
   BarChart,
@@ -67,9 +67,19 @@ import {
 import { isCommissionPayable } from "@/features/results/realizedResult";
 import { canOperateBilling, canOperateFinance } from "@/lib/permissions";
 import { toast } from "sonner";
+import {
+  FINANCE_VIEWS,
+  getDefaultFinanceView,
+  parseFinanceView,
+  type FinanceView,
+} from "@/features/finance/financeViews";
 import { createWalletEntry, upsertWalletEntry } from "@/features/negotiation-wallets";
 
 export const Route = createFileRoute("/_app/financeiro")({
+  validateSearch: (search: Record<string, unknown>): { ver?: FinanceView } => {
+    const ver = parseFinanceView(search.ver);
+    return ver ? { ver } : {};
+  },
   component: FinancialPage,
 });
 
@@ -96,6 +106,9 @@ function FinancialPage() {
   const [paymentSubmitting, setPaymentSubmitting] = useState(false);
   const canBilling = canOperateBilling(auth.user);
   const canFinance = canOperateFinance(auth.user);
+  const { ver } = Route.useSearch();
+  const navigate = useNavigate();
+  const view = ver ?? getDefaultFinanceView(canFinance);
   const visibleOrders = useMemo(() => filterOrdersForUser(orders, auth.user), [auth.user, orders]);
   const visibleSimulations = useMemo(
     () => filterSimulationsForUser(simulations, auth.user),
@@ -649,12 +662,20 @@ function FinancialPage() {
         />
       </div>
 
-      <Tabs defaultValue={canFinance ? "negotiation-payment" : "billing"} className="space-y-4">
+      <Tabs
+        value={view}
+        onValueChange={(value) =>
+          void navigate({ to: "/financeiro", search: { ver: value as FinanceView } })
+        }
+        className="space-y-4"
+      >
         <TabsList className="h-auto flex-wrap justify-start">
-          <TabsTrigger value="negotiation-payment">Pagamento de negociação</TabsTrigger>
-          <TabsTrigger value="billing">Faturamento ({billableOrders.length})</TabsTrigger>
-          <TabsTrigger value="receivable">Contas a receber</TabsTrigger>
-          <TabsTrigger value="payable">Contas a pagar</TabsTrigger>
+          {FINANCE_VIEWS.map((item) => (
+            <TabsTrigger key={item.value} value={item.value}>
+              {item.title}
+              {item.value === "billing" ? ` (${billableOrders.length})` : ""}
+            </TabsTrigger>
+          ))}
         </TabsList>
 
         <TabsContent value="negotiation-payment">
@@ -744,24 +765,16 @@ function FinancialPage() {
             ) : null}
           </div>
         </TabsContent>
-      </Tabs>
 
-      <Card className="shadow-card">
-        <CardHeader>
-          <CardTitle>Gestão financeira</CardTitle>
-          <p className="text-sm text-muted-foreground">
-            Submenus para boleto, antecipação, prorrogação e devolução/falta de mercadoria.
-          </p>
-        </CardHeader>
-        <CardContent>
-          <Tabs defaultValue="boletos" className="space-y-4">
-            <TabsList className="flex w-full flex-wrap justify-start">
-              <TabsTrigger value="boletos">Boletos / faturamento</TabsTrigger>
-              <TabsTrigger value="antecipacao">Antecipação</TabsTrigger>
-              <TabsTrigger value="prorrogacao">Prorrogação</TabsTrigger>
-              <TabsTrigger value="devolucao">Devoluções / faltas</TabsTrigger>
-            </TabsList>
-            <TabsContent value="boletos">
+        <TabsContent value="boletos">
+          <Card className="shadow-card">
+            <CardHeader className="space-y-1">
+              <CardTitle>Boletos</CardTitle>
+              <p className="text-sm text-muted-foreground">
+                Boletos e contas geradas no faturamento. Antecipe ou prorrogue por aqui.
+              </p>
+            </CardHeader>
+            <CardContent>
               <DataTable
                 columns={buildBoletoColumns(
                   handleAnticipateTitle,
@@ -772,24 +785,57 @@ function FinancialPage() {
                 emptyTitle="Sem boletos faturados"
                 emptyDescription="Registre o faturamento para gerar boletos/contas a receber."
               />
-            </TabsContent>
-            <TabsContent value="antecipacao">
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="antecipacao">
+          <Card className="shadow-card">
+            <CardHeader className="space-y-1">
+              <CardTitle>Antecipação</CardTitle>
+              <p className="text-sm text-muted-foreground">
+                Títulos recebidos antes do vencimento e o custo de cada um.
+              </p>
+            </CardHeader>
+            <CardContent>
               <DataTable
                 columns={buildFinancialEventColumns("Custo de antecipação")}
                 data={anticipationTitles}
                 emptyTitle="Sem antecipações"
                 emptyDescription="Use a ação Antecipar em um boleto para registrar custo financeiro."
               />
-            </TabsContent>
-            <TabsContent value="prorrogacao">
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="prorrogacao">
+          <Card className="shadow-card">
+            <CardHeader className="space-y-1">
+              <CardTitle>Prorrogação</CardTitle>
+              <p className="text-sm text-muted-foreground">
+                Títulos com vencimento adiado e o custo de cada um.
+              </p>
+            </CardHeader>
+            <CardContent>
               <DataTable
                 columns={buildFinancialEventColumns("Custo de prorrogação")}
                 data={extensionTitles}
                 emptyTitle="Sem prorrogações"
                 emptyDescription="Use a ação Prorrogar em um boleto ou título para registrar o custo."
               />
-            </TabsContent>
-            <TabsContent value="devolucao" className="space-y-3">
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="devolucao">
+          <Card className="shadow-card">
+            <CardHeader className="space-y-1">
+              <CardTitle>Devoluções e faltas</CardTitle>
+              <p className="text-sm text-muted-foreground">
+                Diferenças de mercadoria e quem responde pelo custo.
+              </p>
+            </CardHeader>
+            <CardContent className="space-y-3">
               <div className="flex justify-end">
                 <Button onClick={handleCreateReturnOrShortage} disabled={!canFinance}>
                   <Plus />
@@ -802,10 +848,10 @@ function FinancialPage() {
                 emptyTitle="Sem devoluções ou faltas"
                 emptyDescription="Abra um controle quando houver devolução, falta ou diferença de mercadoria."
               />
-            </TabsContent>
-          </Tabs>
-        </CardContent>
-      </Card>
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
 
       <Card className="shadow-card">
         <CardHeader>
