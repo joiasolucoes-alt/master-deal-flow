@@ -150,7 +150,7 @@ function SettingsPage() {
               </div>
               <div className="space-y-2">
                 <Label>Comissão padrão</Label>
-                <Input defaultValue="2,5%" />
+                <Input defaultValue="2%" />
               </div>
             </CardContent>
           </Card>

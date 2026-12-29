@@ -106,27 +106,25 @@ export function convertSimulationToOrder(
     date: createdAt,
     expectedDelivery: simulation.deliveryDate,
     totalValue: totals.revenue,
-    // Regra (fix: separate freight release from financial invoicing): após a
-    // validação comercial do comprovante, o pedido nasce "Pedido confirmado" e JÁ
-    // LIBERADO para o frete contratar. O faturamento/NF é uma frente paralela do
-    // Financeiro (billing derivado por billingProgress/invoiceNumber) e NÃO bloqueia
-    // o frete. O status de faturamento "Aguardando faturamento" é derivado, não é o
-    // status operacional do pedido.
+    // O pedido nasce confirmado e fica com o Faturista. O frete só é liberado
+    // quando a NF é registrada (ver isOrderFinanciallyReleased).
     status: "Pedido confirmado",
     priority: simulation.priority,
     products: simulation.products,
     billingProgress: 0,
     deliveryProgress: 0,
-    paymentTerms: simulation.paymentCondition,
-    logisticsStatus:
-      "Pagamento validado pelo Comercial. Frete liberado para contratação. Faturamento pendente em paralelo.",
+    // O prazo por parcela é o da etapa Pagamento; o texto livre só vale sem ele.
+    paymentTerms: simulation.financial.installmentDays.some((days) => days > 0)
+      ? `${simulation.financial.installmentDays.join("/")} dias`
+      : simulation.paymentCondition,
+    logisticsStatus: "Aguardando faturamento. O frete é liberado após o registro da NF.",
     documents: ["Pedido interno"],
     notes: [`Origem: conversão da simulação ${simulation.number}.`],
     timeline: [
       {
         id: `tl-${Date.now()}`,
         title: "Pedido criado",
-        description: "Pagamento validado pelo Comercial. Frete liberado; faturamento em paralelo.",
+        description: "Pagamento conferido pelo Comercial. Próximo passo: registrar a NF.",
         date: createdAt,
         completed: true,
       },

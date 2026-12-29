@@ -12,7 +12,12 @@ export function PageHeader({
   className?: string;
 }) {
   return (
-    <header className={cn("grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end", className)}>
+    <header
+      className={cn(
+        "grid gap-4 lg:grid-cols-[minmax(16rem,1fr)_minmax(0,auto)] lg:items-end",
+        className,
+      )}
+    >
       <div className="min-w-0 space-y-1">
         <h1 className="text-2xl font-bold tracking-[-0.025em] text-foreground md:text-3xl">
           {title}

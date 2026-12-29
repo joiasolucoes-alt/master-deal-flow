@@ -16,6 +16,7 @@ import {
   CheckCircle2,
   CreditCard,
   FileCheck2,
+  Paperclip,
   Plus,
   ReceiptText,
   Wallet,
@@ -34,27 +35,27 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { CurrencyInput } from "@/components/app/currency-input";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
 import { useAppContext } from "@/features/app/app-context";
 import type { FinancialTitle, Order, Simulation } from "@/data/types";
 import {
   calculateBillingProgress,
   areSimulationPayablesPaidWithProof,
   createPreOrderPayableTitlesFromSimulation,
-  createFinancialTitlesFromOrder,
   createPayableTitlesFromOrder,
   getFinancialTitleStatus,
+  getRequiredPayablesForSimulation,
   getStatusLabel,
   hasPaymentProof,
-  releaseOrderForFreightIfReady,
 } from "@/features/finance/financialTitleHelpers";
+import { BillingDialog } from "@/features/finance/billing-dialog";
 import {
+  getPaymentProofSignedUrl,
   uploadPaymentProofFile,
   validatePaymentProofFile,
 } from "@/features/finance/paymentProofStorage";
-import { createFreightFromOrder } from "@/features/freights/freightHelpers";
 import { formatCompactCurrency, formatCurrency, formatDate } from "@/lib/format";
 import {
   belongsToUser,
@@ -62,6 +63,7 @@ import {
   filterOrdersForUser,
   filterSimulationsForUser,
 } from "@/lib/visibility";
+import { isCommissionPayable } from "@/features/results/realizedResult";
 import { canOperateBilling, canOperateFinance } from "@/lib/permissions";
 import { toast } from "sonner";
 import { createWalletEntry, upsertWalletEntry } from "@/features/negotiation-wallets";
@@ -81,14 +83,12 @@ function FinancialPage() {
     upsertFinancialTitle,
     upsertSimulation,
     upsertOrder,
-    upsertFreight,
     upsertNegotiationWallet,
     addNotification,
   } = useAppContext();
-  const [selectedBillingOrderId, setSelectedBillingOrderId] = useState<string | null>(null);
+  const [billingOrderId, setBillingOrderId] = useState<string | null>(null);
   const [selectedReceivableOrderId, setSelectedReceivableOrderId] = useState<string | null>(null);
   const [selectedPayableOrderId, setSelectedPayableOrderId] = useState<string | null>(null);
-  const [billingForm, setBillingForm] = useState<BillingForm>(() => createEmptyBillingForm());
   const [selectedPaymentTitle, setSelectedPaymentTitle] = useState<FinancialTitle | null>(null);
   const [paymentListSimulationId, setPaymentListSimulationId] = useState<string | null>(null);
   const [paymentForm, setPaymentForm] = useState<PaymentForm>(() => createEmptyPaymentForm());
@@ -160,27 +160,14 @@ function FinancialPage() {
       .reduce((sum, r) => sum + Math.max(r.amount - r.paidAmount, 0), 0);
   const projectedBalance = totalReceive - totalPayable;
   const cashflow = useMemo(() => buildCashflow(visibleTitles), [visibleTitles]);
-  const ordersWithoutReceivables = visibleOrders.filter(
-    (order) =>
-      !financialTitles.some((title) => title.orderId === order.id && title.type === "receivable"),
-  );
   const billableOrders = useMemo(
     () =>
       visibleOrders.filter(
-        (order) =>
-          (order.status === "Pedido confirmado" ||
-            order.status === "Frete liberado" ||
-            order.status === "Aguardando frete" ||
-            order.status === "Aguardando faturamento" ||
-            order.status === "Em faturamento") &&
-          order.billingProgress < 100,
+        (order) => order.status !== "Mercadoria devolvida" && order.billingProgress < 100,
       ),
     [visibleOrders],
   );
-  const selectedBillingOrder = useMemo(
-    () => billableOrders.find((order) => order.id === selectedBillingOrderId) ?? null,
-    [billableOrders, selectedBillingOrderId],
-  );
+  const billingOrder = billableOrders.find((order) => order.id === billingOrderId) ?? null;
   const ordersWithoutPayables = visibleOrders.filter(
     (order) =>
       !financialTitles.some((title) => title.orderId === order.id && title.type === "payable"),
@@ -198,7 +185,10 @@ function FinancialPage() {
         )
         .map((simulation) => {
           const titles = visiblePayables.filter(
-            (title) => title.simulationId === simulation.id && !title.orderId,
+            (title) =>
+              title.simulationId === simulation.id &&
+              !title.orderId &&
+              title.status !== "cancelled",
           );
           return buildNegotiationPaymentRow(simulation, titles);
         }),
@@ -228,140 +218,6 @@ function FinancialPage() {
     () => payableOrderRows.find((row) => row.order.id === selectedPayableOrderId) ?? null,
     [payableOrderRows, selectedPayableOrderId],
   );
-
-  const handleGenerateReceivables = () => {
-    if (ordersWithoutReceivables.length === 0) {
-      toast.info("Todos os pedidos visíveis já possuem contas a receber.");
-      return;
-    }
-
-    ordersWithoutReceivables.forEach((order) => {
-      const titles = createFinancialTitlesFromOrder(order);
-      titles.forEach(upsertFinancialTitle);
-      upsertOrder(updateOrderBilling(order, titles));
-    });
-    toast.success("Contas a receber geradas a partir dos pedidos.");
-  };
-
-  const handleSelectBillingOrder = (order: Order) => {
-    const remainingAmount = getRemainingBillingAmount(order, financialTitles);
-    setSelectedBillingOrderId(order.id);
-    setBillingForm({
-      invoiceNumber: order.invoiceNumber ?? `NF ${order.number.replace(/\D/g, "").slice(-6)}`,
-      invoiceAmount: formatCurrencyInput(remainingAmount || order.totalValue),
-      invoiceIssuedAt: toDateInput(order.invoiceIssuedAt ?? new Date().toISOString()),
-      billingDueDate: toDateInput(order.billingDueDate ?? getDefaultDueDate(order)),
-      billingNotes: order.billingNotes ?? "",
-    });
-  };
-
-  const handleRegisterBilling = () => {
-    if (!selectedBillingOrder) {
-      toast.error("Selecione um pedido para faturar.");
-      return;
-    }
-
-    const invoiceNumber = billingForm.invoiceNumber.trim();
-    const invoiceAmount = parseCurrencyInput(billingForm.invoiceAmount);
-    if (!invoiceNumber) {
-      toast.error("Informe o número da NF.");
-      return;
-    }
-    if (invoiceAmount <= 0) {
-      toast.error("Informe um valor faturado maior que zero.");
-      return;
-    }
-    if (!billingForm.invoiceIssuedAt || !billingForm.billingDueDate) {
-      toast.error("Informe a emissão e o vencimento da NF.");
-      return;
-    }
-
-    const now = new Date().toISOString();
-    const title: FinancialTitle = {
-      id: `fin-${selectedBillingOrder.id}-${slugify(invoiceNumber)}`,
-      orderId: selectedBillingOrder.id,
-      orderNumber: selectedBillingOrder.number,
-      client: selectedBillingOrder.client,
-      titleNumber: invoiceNumber,
-      type: "receivable",
-      kind: "boleto",
-      status: "open",
-      dueDate: dateInputToIso(billingForm.billingDueDate),
-      amount: invoiceAmount,
-      paidAmount: 0,
-      paymentMethod: selectedBillingOrder.paymentTerms,
-      bankName: "",
-      invoiceNumber,
-      invoiceIssuedAt: dateInputToIso(billingForm.invoiceIssuedAt),
-      notes:
-        billingForm.billingNotes ||
-        `Faturamento registrado para o pedido ${selectedBillingOrder.number}.`,
-      owner: selectedBillingOrder.owner,
-      unit: selectedBillingOrder.unit,
-      createdAt: now,
-    };
-    title.status = getFinancialTitleStatus(title);
-
-    const nextTitles = upsertTitleInMemory(financialTitles, title).filter(
-      (item) => item.orderId === selectedBillingOrder.id && item.type === "receivable",
-    );
-    const updatedOrder = updateOrderBilling(
-      {
-        ...selectedBillingOrder,
-        invoiceNumber,
-        invoiceAmount: getBilledAmount(nextTitles),
-        invoiceIssuedAt: title.invoiceIssuedAt,
-        billingDueDate: title.dueDate,
-        billingNotes: billingForm.billingNotes,
-        billedAt: now,
-        billedBy: auth.user?.name ?? auth.user?.email ?? "Financeiro",
-        documents: addUnique(
-          selectedBillingOrder.documents,
-          `${invoiceNumber} - ${formatCurrency(invoiceAmount)}`,
-        ),
-        notes: addUnique(
-          selectedBillingOrder.notes,
-          `Faturamento ${invoiceNumber} registrado em ${formatDate(now)}.`,
-        ),
-      },
-      nextTitles,
-    );
-
-    upsertFinancialTitle(title);
-    upsertOrder(updatedOrder);
-    const wallet = negotiationWallets.find((item) => item.orderId === selectedBillingOrder.id);
-    const remainingBeforeBilling = getRemainingBillingAmount(selectedBillingOrder, financialTitles);
-    const discount = roundCurrency(remainingBeforeBilling - invoiceAmount);
-    if (wallet && discount > 0) {
-      upsertNegotiationWallet(
-        upsertWalletEntry(
-          wallet,
-          createWalletEntry({
-            walletId: wallet.id,
-            organizationId: wallet.organizationId,
-            simulationId: wallet.simulationId,
-            orderId: wallet.orderId,
-            entryType: "automatic",
-            category: "discount_given",
-            sourceModule: "financial",
-            amount: discount,
-            direction: "debit",
-            description: "Desconto comercial ou faturamento abaixo do saldo previsto",
-            referenceId: title.id,
-            createdBy: auth.user?.id ?? auth.user?.email,
-            metadata: { invoiceNumber, remainingBeforeBilling, invoiceAmount },
-          }),
-        ),
-      );
-    }
-    setSelectedBillingOrderId(null);
-    setBillingForm(createEmptyBillingForm());
-    toast.success(
-      updatedOrder.status === "Aguardando frete"
-        ? "Faturamento concluído e pedido liberado para frete."
-        : "Faturamento parcial registrado.",
-    );
-  };
 
   const handleAnticipateTitle = (title: FinancialTitle) => {
     if (!canFinance) {
@@ -574,8 +430,7 @@ function FinancialPage() {
     return titles;
   };
 
-  // §12 — "Fazer pagamento": em vez de abrir um lançamento aleatório, abre um modal
-  // com TODOS os lançamentos a pagar da simulação, para o Financeiro escolher qual pagar.
+  // A lista separa o pagamento que libera o pedido das despesas previstas para depois.
   const handlePayNegotiation = (row: NegotiationPaymentRow) => {
     const payables = row.payables.length ? row.payables : handleGenerateNegotiationPayment(row);
     if (!payables.length) return;
@@ -583,33 +438,52 @@ function FinancialPage() {
   };
 
   const openPaymentDialog = (title: FinancialTitle) => {
+    if (isCommissionPayable(title)) {
+      toast.info("A comissão é paga em Relatórios, depois de fechar o resultado do pedido.");
+      return;
+    }
     const remainingAmount = getRemainingAmount(title);
     if (remainingAmount <= 0) {
       toast.info("Este título já está totalmente baixado.");
       return;
     }
-
     setSelectedPaymentTitle(title);
-    setPaymentForm({
-      amount: formatCurrencyInput(remainingAmount),
-      proofFile: null,
-    });
+    setPaymentForm({ amount: remainingAmount, proofFile: null });
   };
 
-  const handleRegisterPayment = async (title: FinancialTitle, options?: PaymentProofOptions) => {
-    const remainingAmount = getRemainingAmount(title);
-    if (remainingAmount <= 0) {
-      toast.info("Este título já está totalmente baixado.");
+  const openPaymentProof = async (title: FinancialTitle) => {
+    if (!title.proofFilePath) {
+      toast.info(`Comprovante registrado sem arquivo: ${title.proofFileName ?? "sem nome"}.`);
+      return;
+    }
+    try {
+      const url = await getPaymentProofSignedUrl(title.proofFilePath);
+      window.open(url, "_blank", "noopener,noreferrer");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível abrir o comprovante.");
+    }
+  };
+
+  // Pagamento que permite a simulação virar pedido: exige quitação e comprovante.
+  const isNegotiationTitle = Boolean(
+    selectedPaymentTitle?.simulationId &&
+    !selectedPaymentTitle.orderId &&
+    getRequiredPayablesForSimulation(financialTitles, selectedPaymentTitle.simulationId).some(
+      (title) => title.id === selectedPaymentTitle.id,
+    ),
+  );
+
+  const handleRegisterPayment = async () => {
+    if (!selectedPaymentTitle) return;
+    if (!canFinance) {
+      toast.error("Seu perfil não pode registrar baixas.");
       return;
     }
 
-    const value = window.prompt(
-      `Informe o valor da baixa para ${title.titleNumber}. Saldo: ${formatCurrency(remainingAmount)}`,
-      remainingAmount.toFixed(2).replace(".", ","),
-    );
-    if (value === null) return;
-
-    const amount = parseCurrencyInput(value);
+    const title = selectedPaymentTitle;
+    const remainingAmount = getRemainingAmount(title);
+    const amount = roundCurrency(paymentForm.amount);
+    const { proofFile } = paymentForm;
     if (amount <= 0) {
       toast.error("Informe um valor maior que zero.");
       return;
@@ -618,140 +492,15 @@ function FinancialPage() {
       toast.error("O valor da baixa não pode ser maior que o saldo do título.");
       return;
     }
-
-    const paidAmount = roundCurrency(title.paidAmount + amount);
-    const paidAt = paidAmount >= title.amount ? new Date().toISOString() : title.paidAt;
-    let proofFileName = options?.proofFileName ?? title.proofFileName;
-    const proofFilePath = options?.proofFilePath ?? title.proofFilePath;
-    let proofAttachedAt = options?.proofAttachedAt ?? title.proofAttachedAt;
-    let proofAttachedBy = options?.proofAttachedBy ?? title.proofAttachedBy;
-
-    if (title.type === "payable" && paidAmount >= title.amount && !hasPaymentProof(title)) {
-      const proof = window.prompt(
-        "Informe o nome ou referência do comprovante de pagamento.",
-        title.proofFileName ?? "",
-      );
-      if (!proof?.trim()) {
-        toast.error("Informe o comprovante para concluir o pagamento da proposta.");
-        return;
-      }
-      proofFileName = proof.trim();
-      proofAttachedAt = paidAt;
-      proofAttachedBy = auth.user?.name ?? auth.user?.email ?? "Financeiro";
-    }
-
-    const updatedTitle: FinancialTitle = {
-      ...title,
-      paidAmount,
-      paidAt,
-      proofFileName,
-      proofFilePath,
-      proofAttachedAt,
-      proofAttachedBy,
-    };
-    updatedTitle.status = getFinancialTitleStatus(updatedTitle);
-    upsertFinancialTitle(updatedTitle);
-
-    if (title.type === "receivable") {
-      const relatedTitles = financialTitles
-        .filter((item) => item.orderId === title.orderId && item.type === "receivable")
-        .map((item) => (item.id === title.id ? updatedTitle : item));
-      const order = orders.find((item) => item.id === title.orderId);
-      if (order && relatedTitles.length) {
-        upsertOrder(updateOrderBilling(order, relatedTitles));
-      }
-    } else if (title.simulationId && !title.orderId) {
-      const nextTitles = upsertTitleInMemory(financialTitles, updatedTitle);
-      const simulation = simulations.find((item) => item.id === title.simulationId);
-      if (simulation && areSimulationPayablesPaidWithProof(simulation, nextTitles)) {
-        upsertSimulation({
-          ...simulation,
-          status: "Aguardando validação comercial",
-          paymentPaidAt: paidAt,
-          paymentPaidBy: auth.user?.name ?? auth.user?.email ?? "Financeiro",
-          paymentReceiptFileName: updatedTitle.proofFileName,
-          paymentReceiptFilePath: updatedTitle.proofFilePath,
-          paymentReceiptAttachedAt: updatedTitle.proofAttachedAt,
-          paymentReceiptAttachedBy: updatedTitle.proofAttachedBy,
-          paymentAdjustmentReason: undefined,
-        });
-        addNotification({
-          id: `not-${Date.now()}-payment-proof`,
-          title: "Comprovante de pagamento anexado",
-          description: `${simulation.number} aguarda validação comercial para virar pedido.`,
-          type: "success",
-          createdAt: new Date().toISOString(),
-          unread: true,
-          entityType: "simulation",
-          entityId: simulation.id,
-          targetUserName: simulation.owner,
-          targetRole: "Comercial",
-        });
-      }
-    } else {
-      const nextTitles = upsertTitleInMemory(financialTitles, updatedTitle);
-      const order = orders.find((item) => item.id === title.orderId);
-      if (order) {
-        const releasedOrder = releaseOrderForFreightIfReady(order, nextTitles);
-        if (releasedOrder.status !== order.status) {
-          upsertOrder(releasedOrder);
-          if (!freights.some((freight) => freight.orderId === order.id)) {
-            upsertFreight(createFreightFromOrder(releasedOrder));
-          }
-          addNotification({
-            id: `not-${Date.now()}-commercial-release`,
-            title: "Financeiro liberou a operação",
-            description: `${order.number} foi liberado para o fluxo de frete.`,
-            type: "success",
-            createdAt: new Date().toISOString(),
-            unread: true,
-            entityType: "order",
-            entityId: order.id,
-            targetUserName: order.owner,
-            targetRole: "Comercial",
-          });
-          addNotification({
-            id: `not-${Date.now()}-freight-release`,
-            title: "Frete liberado para execução",
-            description: `${order.number} foi liberado e já pode avançar no módulo de Fretes.`,
-            type: "success",
-            createdAt: new Date().toISOString(),
-            unread: true,
-            entityType: "order",
-            entityId: order.id,
-            targetRole: "Frete",
-          });
-        }
-      }
-    }
-
-    toast.success(
-      title.type === "payable"
-        ? "Baixa de pagamento registrada."
-        : "Baixa de recebimento registrada.",
-    );
-  };
-
-  const handleRegisterNegotiationPayment = async () => {
-    if (!selectedPaymentTitle) return;
-
-    const remainingAmount = getRemainingAmount(selectedPaymentTitle);
-    const amount = parseCurrencyInput(paymentForm.amount);
-
-    if (amount <= 0) {
-      toast.error("Informe um valor maior que zero.");
+    if (isNegotiationTitle && amount !== remainingAmount) {
+      toast.error("Para liberar o Comercial, pague o saldo completo da negociação.");
       return;
     }
-    if (roundCurrency(amount) !== roundCurrency(remainingAmount)) {
-      toast.error("Para liberar a validação comercial, pague o saldo completo da negociação.");
+    if (title.type === "payable" && !proofFile) {
+      toast.error("Anexe o comprovante do pagamento.");
       return;
     }
-    if (!paymentForm.proofFile) {
-      toast.error("Anexe o comprovante antes de marcar pagamento realizado.");
-      return;
-    }
-
-    const validationMessage = validatePaymentProofFile(paymentForm.proofFile);
+    const validationMessage = proofFile ? validatePaymentProofFile(proofFile) : null;
     if (validationMessage) {
       toast.error(validationMessage);
       return;
@@ -759,72 +508,77 @@ function FinancialPage() {
 
     setPaymentSubmitting(true);
     try {
-      const uploadedProof = await uploadPaymentProofFile({
-        titleId: selectedPaymentTitle.id,
-        file: paymentForm.proofFile,
-      });
-      const paidAt = new Date().toISOString();
+      const actor = auth.user?.name ?? auth.user?.email ?? "Financeiro";
+      const now = new Date().toISOString();
+      const proof = proofFile
+        ? await uploadPaymentProofFile({ titleId: title.id, file: proofFile })
+        : null;
+      const paidAmount = roundCurrency(title.paidAmount + amount);
       const updatedTitle: FinancialTitle = {
-        ...selectedPaymentTitle,
-        paidAmount: selectedPaymentTitle.amount,
-        paidAt,
-        proofFileName: uploadedProof.proofFileName,
-        proofFilePath: uploadedProof.proofFilePath,
-        proofAttachedAt: paidAt,
-        proofAttachedBy: auth.user?.name ?? auth.user?.email ?? "Financeiro",
+        ...title,
+        paidAmount,
+        paidAt: paidAmount >= title.amount ? now : title.paidAt,
+        ...(proof
+          ? {
+              proofFileName: proof.proofFileName,
+              proofFilePath: proof.proofFilePath,
+              proofAttachedAt: now,
+              proofAttachedBy: actor,
+            }
+          : {}),
       };
       updatedTitle.status = getFinancialTitleStatus(updatedTitle);
       upsertFinancialTitle(updatedTitle);
+      const nextTitles = upsertTitleInMemory(financialTitles, updatedTitle);
 
-      if (selectedPaymentTitle.simulationId && !selectedPaymentTitle.orderId) {
-        const nextTitles = upsertTitleInMemory(financialTitles, updatedTitle);
-        const simulation = simulations.find(
-          (item) => item.id === selectedPaymentTitle.simulationId,
+      if (title.type === "receivable") {
+        const order = orders.find((item) => item.id === title.orderId);
+        const relatedTitles = nextTitles.filter(
+          (item) => item.orderId === title.orderId && item.type === "receivable",
         );
-        if (simulation) {
-          const fullyPaidWithProof = areSimulationPayablesPaidWithProof(simulation, nextTitles);
-          upsertSimulation({
-            ...simulation,
-            status: fullyPaidWithProof ? "Aguardando validação comercial" : "Pagamento realizado",
-            paymentPaidAt: paidAt,
-            paymentPaidBy: auth.user?.name ?? auth.user?.email ?? "Financeiro",
-            paymentReceiptFileName: uploadedProof.proofFileName,
-            paymentReceiptFilePath: uploadedProof.proofFilePath,
-            paymentReceiptAttachedAt: paidAt,
-            paymentReceiptAttachedBy: auth.user?.name ?? auth.user?.email ?? "Financeiro",
-            paymentAdjustmentReason: undefined,
-          });
-          addNotification({
-            id: `not-${Date.now()}-payment-proof`,
-            title: fullyPaidWithProof
-              ? "Comprovante aguardando validação"
-              : "Pagamento registrado na negociação",
-            description: fullyPaidWithProof
-              ? `${simulation.number} teve todos os pagamentos realizados. Valide o comprovante para virar pedido.`
-              : `${simulation.number} teve pagamento registrado pelo Financeiro e ainda possui saldo pendente.`,
-            type: "success",
-            createdAt: new Date().toISOString(),
-            unread: true,
-            entityType: "simulation",
-            entityId: simulation.id,
-            targetUserName: simulation.owner,
-            targetRole: "Comercial",
-          });
-        }
+        if (order) upsertOrder(updateOrderBilling(order, relatedTitles));
       }
 
-      const updatedTitles = upsertTitleInMemory(financialTitles, updatedTitle);
-      const relatedSimulation = selectedPaymentTitle.simulationId
-        ? simulations.find((item) => item.id === selectedPaymentTitle.simulationId)
-        : null;
-      const fullyPaidWithProof = relatedSimulation
-        ? areSimulationPayablesPaidWithProof(relatedSimulation, updatedTitles)
-        : false;
-      toast.success(
-        fullyPaidWithProof
-          ? "Pagamento realizado. Aguardando validação comercial."
-          : "Pagamento registrado. A negociação ainda possui saldo pendente.",
-      );
+      const simulation = isNegotiationTitle
+        ? simulations.find((item) => item.id === title.simulationId)
+        : undefined;
+      if (simulation) {
+        const readyForCommercial = areSimulationPayablesPaidWithProof(simulation, nextTitles);
+        upsertSimulation({
+          ...simulation,
+          status: readyForCommercial ? "Aguardando validação comercial" : "Pagamento realizado",
+          paymentPaidAt: now,
+          paymentPaidBy: actor,
+          paymentReceiptFileName: updatedTitle.proofFileName,
+          paymentReceiptFilePath: updatedTitle.proofFilePath,
+          paymentReceiptAttachedAt: now,
+          paymentReceiptAttachedBy: actor,
+          paymentAdjustmentReason: undefined,
+        });
+        addNotification({
+          title: readyForCommercial
+            ? "Comprovante aguardando validação"
+            : "Pagamento parcial da negociação",
+          description: readyForCommercial
+            ? `${simulation.number}: o Financeiro pagou a negociação. Confira o comprovante e confirme o pedido.`
+            : `${simulation.number}: um pagamento foi registrado e ainda falta quitar o restante.`,
+          type: readyForCommercial ? "warning" : "info",
+          entityType: "simulation",
+          entityId: simulation.id,
+          targetUserName: simulation.owner,
+          targetRole: "Comercial",
+        });
+        toast.success(
+          readyForCommercial
+            ? "Pagamento registrado. O Comercial já pode conferir e gerar o pedido."
+            : "Pagamento registrado. Ainda falta quitar o restante da negociação.",
+        );
+        if (readyForCommercial) setPaymentListSimulationId(null);
+      } else {
+        toast.success(
+          title.type === "payable" ? "Pagamento registrado." : "Recebimento registrado.",
+        );
+      }
       setSelectedPaymentTitle(null);
       setPaymentForm(createEmptyPaymentForm());
     } catch (error) {
@@ -836,16 +590,28 @@ function FinancialPage() {
     }
   };
 
-  const receivableColumns = buildFinancialColumns("Cliente", "Recebido", handleRegisterPayment);
-  const payableColumns = buildFinancialColumns("Favorecido", "Pago", handleRegisterPayment);
+  const receivableColumns = buildFinancialColumns(
+    "Cliente",
+    "Recebido",
+    openPaymentDialog,
+    openPaymentProof,
+    canFinance,
+  );
+  const payableColumns = buildFinancialColumns(
+    "Favorecido",
+    "Pago",
+    openPaymentDialog,
+    openPaymentProof,
+    canFinance,
+  );
   const receivableOrderColumns = buildFinancialOrderColumns(
     "Receber",
     setSelectedReceivableOrderId,
   );
   const payableOrderColumns = buildFinancialOrderColumns("Pagar", setSelectedPayableOrderId);
   const negotiationPaymentColumns = buildNegotiationPaymentColumns(
-    handleGenerateNegotiationPayment,
     handlePayNegotiation,
+    canFinance,
   );
 
   return (
@@ -882,9 +648,10 @@ function FinancialPage() {
         />
       </div>
 
-      <Tabs defaultValue="negotiation-payment" className="space-y-4">
-        <TabsList>
+      <Tabs defaultValue={canFinance ? "negotiation-payment" : "billing"} className="space-y-4">
+        <TabsList className="h-auto flex-wrap justify-start">
           <TabsTrigger value="negotiation-payment">Pagamento de negociação</TabsTrigger>
+          <TabsTrigger value="billing">Faturamento ({billableOrders.length})</TabsTrigger>
           <TabsTrigger value="receivable">Contas a receber</TabsTrigger>
           <TabsTrigger value="payable">Contas a pagar</TabsTrigger>
         </TabsList>
@@ -894,8 +661,8 @@ function FinancialPage() {
             <CardHeader className="space-y-1">
               <CardTitle>Pagamento de negociação</CardTitle>
               <p className="text-sm text-muted-foreground">
-                Propostas aprovadas pelo Gestor entram aqui para o Financeiro pagar e informar o
-                comprovante antes da validação comercial.
+                Simulações aprovadas pelo Gestor. Pague o fornecedor da mercadoria e anexe o
+                comprovante: é só esse pagamento que libera o Comercial para gerar o pedido.
               </p>
             </CardHeader>
             <CardContent>
@@ -909,13 +676,33 @@ function FinancialPage() {
           </Card>
         </TabsContent>
 
+        <TabsContent value="billing">
+          <Card className="shadow-card">
+            <CardHeader className="space-y-1">
+              <CardTitle>Faturamento de pedidos</CardTitle>
+              <p className="text-sm text-muted-foreground">
+                Registre a NF e as parcelas. Isso gera as contas a receber e libera o frete.
+              </p>
+            </CardHeader>
+            <CardContent>
+              <DataTable
+                columns={buildBillingOrderColumns(
+                  (order) => setBillingOrderId(order.id),
+                  canBilling,
+                )}
+                data={billableOrders}
+                emptyTitle="Sem pedidos para faturar"
+                emptyDescription="Quando o Comercial confirmar um pedido, ele aparece nesta fila."
+              />
+            </CardContent>
+          </Card>
+        </TabsContent>
+
         <TabsContent value="receivable">
           <div className="space-y-4">
             <FinancialOrderCard
               title="Pedidos com contas a receber"
-              description="Clique em um pedido para ver e baixar somente os recebimentos dele."
-              actionLabel="Gerar contas dos pedidos"
-              onGenerate={handleGenerateReceivables}
+              description="As parcelas são criadas quando a NF é registrada. Clique em um pedido para ver e baixar os recebimentos dele."
               columns={receivableOrderColumns}
               rows={receivableOrderRows}
               selectedOrderId={selectedReceivableOrderId}
@@ -925,12 +712,9 @@ function FinancialPage() {
             {selectedReceivableOrderRow ? (
               <FinancialTitleCard
                 title={`Contas a receber — ${selectedReceivableOrderRow.order.number}`}
-                actionLabel="Gerar contas dos pedidos"
-                onGenerate={handleGenerateReceivables}
                 columns={receivableColumns}
                 titles={selectedReceivableOrderRow.titles}
                 emptyDescription="Este pedido ainda não possui contas a receber."
-                hideAction
               />
             ) : null}
           </div>
@@ -952,12 +736,9 @@ function FinancialPage() {
             {selectedPayableOrderRow ? (
               <FinancialTitleCard
                 title={`Contas a pagar — ${selectedPayableOrderRow.order.number}`}
-                actionLabel="Gerar contas a pagar"
-                onGenerate={handleGeneratePayables}
                 columns={payableColumns}
                 titles={selectedPayableOrderRow.titles}
                 emptyDescription="Este pedido ainda não possui contas a pagar."
-                hideAction
               />
             ) : null}
           </div>
@@ -1086,134 +867,7 @@ function FinancialPage() {
         </CardContent>
       </Card>
 
-      <Card className="shadow-card">
-        <CardHeader className="flex-row items-center justify-between space-y-0">
-          <div>
-            <CardTitle>Faturamento de pedidos</CardTitle>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Registre a NF, vencimento e valor faturado antes de liberar o pedido para separação.
-            </p>
-          </div>
-          <ReceiptText className="h-5 w-5 text-primary" />
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <DataTable
-            columns={buildBillingOrderColumns(handleSelectBillingOrder)}
-            data={billableOrders}
-            emptyTitle="Sem pedidos para faturar"
-            emptyDescription="Pedidos faturados ou entregues não aparecem nesta fila."
-          />
-
-          {selectedBillingOrder ? (
-            <div className="rounded-md border border-border bg-card/60 p-4">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="text-sm text-muted-foreground">Pedido selecionado</p>
-                  <p className="text-base font-semibold text-foreground">
-                    {selectedBillingOrder.number} • {selectedBillingOrder.client}
-                  </p>
-                </div>
-                <StatusBadge status={selectedBillingOrder.status} />
-              </div>
-
-              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-                <label className="space-y-1 text-sm font-medium">
-                  <span>NF</span>
-                  <Input
-                    value={billingForm.invoiceNumber}
-                    onChange={(event) =>
-                      setBillingForm((current) => ({
-                        ...current,
-                        invoiceNumber: event.target.value,
-                      }))
-                    }
-                    placeholder="Ex: NF 587102"
-                  />
-                </label>
-                <label className="space-y-1 text-sm font-medium">
-                  <span>Valor faturado</span>
-                  <Input
-                    value={billingForm.invoiceAmount}
-                    onChange={(event) =>
-                      setBillingForm((current) => ({
-                        ...current,
-                        invoiceAmount: event.target.value,
-                      }))
-                    }
-                    placeholder="0,00"
-                  />
-                </label>
-                <label className="space-y-1 text-sm font-medium">
-                  <span>Emissão</span>
-                  <Input
-                    type="date"
-                    value={billingForm.invoiceIssuedAt}
-                    onChange={(event) =>
-                      setBillingForm((current) => ({
-                        ...current,
-                        invoiceIssuedAt: event.target.value,
-                      }))
-                    }
-                  />
-                </label>
-                <label className="space-y-1 text-sm font-medium">
-                  <span>Vencimento</span>
-                  <Input
-                    type="date"
-                    value={billingForm.billingDueDate}
-                    onChange={(event) =>
-                      setBillingForm((current) => ({
-                        ...current,
-                        billingDueDate: event.target.value,
-                      }))
-                    }
-                  />
-                </label>
-              </div>
-
-              <label className="mt-4 block space-y-1 text-sm font-medium">
-                <span>Observação do faturamento</span>
-                <Textarea
-                  value={billingForm.billingNotes}
-                  onChange={(event) =>
-                    setBillingForm((current) => ({
-                      ...current,
-                      billingNotes: event.target.value,
-                    }))
-                  }
-                  placeholder="Notas internas, condição especial ou orientação para o pedido."
-                />
-              </label>
-
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
-                <span>
-                  Restante a faturar:{" "}
-                  <strong className="text-foreground">
-                    {formatCurrency(
-                      getRemainingBillingAmount(selectedBillingOrder, financialTitles),
-                    )}
-                  </strong>
-                </span>
-                <div className="flex gap-2">
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      setSelectedBillingOrderId(null);
-                      setBillingForm(createEmptyBillingForm());
-                    }}
-                  >
-                    Cancelar
-                  </Button>
-                  <Button onClick={handleRegisterBilling} disabled={!canBilling}>
-                    <FileCheck2 />
-                    Registrar faturamento
-                  </Button>
-                </div>
-              </div>
-            </div>
-          ) : null}
-        </CardContent>
-      </Card>
+      <BillingDialog order={billingOrder} onClose={() => setBillingOrderId(null)} />
 
       <Dialog
         open={Boolean(paymentListSimulationId)}
@@ -1224,10 +878,9 @@ function FinancialPage() {
       >
         <DialogContent className="max-w-2xl">
           <DialogHeader>
-            <DialogTitle>Fazer pagamento — lançamentos a pagar</DialogTitle>
+            <DialogTitle>Pagamento da negociação</DialogTitle>
             <DialogDescription>
-              Escolha qual conta a pagar da negociação deseja quitar. Cada item é pago
-              individualmente, com o seu comprovante.
+              Pague a mercadoria e anexe o comprovante. As outras despesas não travam o pedido.
             </DialogDescription>
           </DialogHeader>
           {(() => {
@@ -1241,83 +894,61 @@ function FinancialPage() {
                 </p>
               );
             }
+            const requiredIds = new Set(row.payables.map((title) => title.id));
+            const otherPayables = row.allPayables.filter((title) => !requiredIds.has(title.id));
             return (
-              <div className="space-y-3">
-                <div className="rounded-md border border-border bg-card/60 p-3 text-sm">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-muted-foreground">Negociação</span>
-                    <strong>{row.simulation.number}</strong>
-                  </div>
-                  <div className="mt-1 flex items-center justify-between gap-3">
-                    <span className="text-muted-foreground">Cliente</span>
-                    <strong>{row.simulation.client}</strong>
-                  </div>
-                  <div className="mt-1 flex items-center justify-between gap-3">
-                    <span className="text-muted-foreground">Saldo total</span>
-                    <strong>{formatCurrency(row.remainingAmount)}</strong>
-                  </div>
-                </div>
-                <div className="max-h-[45vh] space-y-2 overflow-y-auto pr-1">
+              <div className="max-h-[60vh] space-y-4 overflow-y-auto pr-1 text-sm">
+                <p className="text-muted-foreground">
+                  {row.simulation.number} • {row.simulation.client}
+                </p>
+                <section className="space-y-2">
+                  <h3 className="font-semibold">Pagar agora para virar pedido</h3>
                   {row.payables.map((title) => {
-                    const remaining = getRemainingAmount(title);
-                    const settled = title.status === "paid" || title.status === "cancelled";
+                    const settled = getRemainingAmount(title) <= 0;
                     return (
-                      <div key={title.id} className="rounded-lg border border-border p-3 text-sm">
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className="font-semibold">{getPayableTypeLabel(title)}</p>
-                            <p className="truncate text-xs text-muted-foreground">
-                              {title.notes || title.titleNumber}
-                            </p>
-                          </div>
-                          <StatusBadge status={getStatusLabel(title.status)} />
+                      <div
+                        key={title.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/40 bg-primary-soft p-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-semibold">
+                            {getPayableTypeLabel(title)}: {formatCurrency(title.amount)}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            {title.client} • vence em {formatDate(title.dueDate)}
+                          </p>
                         </div>
-                        <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-3">
-                          <span className="text-muted-foreground">
-                            Documento: <span className="text-foreground">{title.titleNumber}</span>
-                          </span>
-                          <span className="text-muted-foreground">
-                            Vencimento:{" "}
-                            <span className="text-foreground">{formatDate(title.dueDate)}</span>
-                          </span>
-                          <span className="text-muted-foreground">
-                            Comprovante:{" "}
-                            <span className="text-foreground">
-                              {hasPaymentProof(title) ? "Anexado" : "—"}
-                            </span>
-                          </span>
-                          <span className="text-muted-foreground">
-                            Previsto:{" "}
-                            <span className="text-foreground">{formatCurrency(title.amount)}</span>
-                          </span>
-                          <span className="text-muted-foreground">
-                            Pago:{" "}
-                            <span className="text-foreground">
-                              {formatCurrency(title.paidAmount)}
-                            </span>
-                          </span>
-                          <span className="text-muted-foreground">
-                            Saldo:{" "}
-                            <span className="font-medium text-foreground">
-                              {formatCurrency(remaining)}
-                            </span>
-                          </span>
-                        </div>
-                        <div className="mt-3 flex justify-end">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={settled || remaining <= 0}
-                            onClick={() => openPaymentDialog(title)}
-                          >
-                            <CheckCircle2 />
-                            {settled ? "Pago" : "Pagar este item"}
-                          </Button>
-                        </div>
+                        <Button
+                          size="sm"
+                          disabled={settled}
+                          onClick={() => openPaymentDialog(title)}
+                        >
+                          <CheckCircle2 />
+                          {settled ? "Pago" : "Pagar e anexar comprovante"}
+                        </Button>
                       </div>
                     );
                   })}
-                </div>
+                </section>
+                {otherPayables.length > 0 ? (
+                  <section className="space-y-2">
+                    <h3 className="font-semibold">Previsto para depois</h3>
+                    <p className="text-xs text-muted-foreground">
+                      Estas despesas vão para Contas a pagar quando a simulação virar pedido.
+                    </p>
+                    <ul className="divide-y divide-border rounded-lg border border-border">
+                      {otherPayables.map((title) => (
+                        <li key={title.id} className="flex justify-between gap-3 px-3 py-2">
+                          <span>{getPayableTypeLabel(title)}</span>
+                          <span className="tabular-nums">
+                            {formatCurrency(title.amount)}
+                            {title.status === "paid" ? " (pago)" : ""}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ) : null}
               </div>
             );
           })()}
@@ -1339,9 +970,17 @@ function FinancialPage() {
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Registrar pagamento da negociação</DialogTitle>
+            <DialogTitle>
+              {selectedPaymentTitle?.type === "receivable"
+                ? "Registrar recebimento"
+                : isNegotiationTitle
+                  ? "Registrar pagamento da negociação"
+                  : "Registrar pagamento"}
+            </DialogTitle>
             <DialogDescription>
-              Anexe o comprovante e confirme o pagamento para enviar ao Comercial validar.
+              {isNegotiationTitle
+                ? "Anexe o comprovante. O Comercial confere e transforma a simulação em pedido."
+                : "Informe o valor baixado e anexe o comprovante."}
             </DialogDescription>
           </DialogHeader>
 
@@ -1349,8 +988,18 @@ function FinancialPage() {
             <div className="space-y-4">
               <div className="rounded-md border border-border bg-card/60 p-3 text-sm">
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-muted-foreground">Negociação</span>
-                  <strong>{selectedPaymentTitle.simulationNumber}</strong>
+                  <span className="text-muted-foreground">
+                    {selectedPaymentTitle.type === "receivable" ? "Cliente" : "Favorecido"}
+                  </span>
+                  <strong>{selectedPaymentTitle.client}</strong>
+                </div>
+                <div className="mt-2 flex items-center justify-between gap-3">
+                  <span className="text-muted-foreground">Pedido/Simulação</span>
+                  <strong>
+                    {selectedPaymentTitle.orderNumber ??
+                      selectedPaymentTitle.simulationNumber ??
+                      "-"}
+                  </strong>
                 </div>
                 <div className="mt-2 flex items-center justify-between gap-3">
                   <span className="text-muted-foreground">Documento</span>
@@ -1364,20 +1013,21 @@ function FinancialPage() {
 
               <label className="block space-y-1 text-sm font-medium">
                 <span>Valor da baixa</span>
-                <Input
+                <CurrencyInput
                   value={paymentForm.amount}
-                  onChange={(event) =>
-                    setPaymentForm((current) => ({ ...current, amount: event.target.value }))
-                  }
-                  placeholder="0,00"
+                  onValueChange={(amount) => setPaymentForm((current) => ({ ...current, amount }))}
                 />
-                <span className="block text-xs text-muted-foreground">
-                  Para esta etapa, o pagamento precisa quitar o saldo completo da negociação.
-                </span>
+                {isNegotiationTitle ? (
+                  <span className="block text-xs text-muted-foreground">
+                    Aqui o pagamento precisa quitar o saldo completo.
+                  </span>
+                ) : null}
               </label>
 
               <label className="block space-y-1 text-sm font-medium">
-                <span>Comprovante</span>
+                <span>
+                  Comprovante{selectedPaymentTitle.type === "receivable" ? " (opcional)" : ""}
+                </span>
                 <Input
                   type="file"
                   accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
@@ -1411,9 +1061,9 @@ function FinancialPage() {
             >
               Cancelar
             </Button>
-            <Button disabled={paymentSubmitting} onClick={handleRegisterNegotiationPayment}>
+            <Button disabled={paymentSubmitting} onClick={handleRegisterPayment}>
               <FileCheck2 />
-              {paymentSubmitting ? "Registrando..." : "Pagamento realizado"}
+              {paymentSubmitting ? "Registrando..." : "Confirmar baixa"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1426,6 +1076,8 @@ function buildFinancialColumns(
   partyLabel: string,
   paidLabel: string,
   onRegisterPayment: (title: FinancialTitle) => void,
+  onOpenProof: (title: FinancialTitle) => void,
+  canManage: boolean,
 ): DataColumn<FinancialTitle>[] {
   return [
     {
@@ -1437,7 +1089,14 @@ function buildFinancialColumns(
     {
       key: "order",
       header: "Pedido/Proposta",
-      cell: (r) => r.orderNumber ?? r.simulationNumber ?? "-",
+      cell: (r) => (
+        <div>
+          <p>{r.orderNumber ?? r.simulationNumber ?? "-"}</p>
+          {r.type === "payable" ? (
+            <p className="text-xs text-muted-foreground">{getPayableTypeLabel(r)}</p>
+          ) : null}
+        </div>
+      ),
     },
     { key: "due", header: "Vencimento", cell: (r) => formatDate(r.dueDate) },
     {
@@ -1468,18 +1127,33 @@ function buildFinancialColumns(
       header: "",
       className: "text-right",
       cell: (r) => (
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={r.status === "paid" || r.status === "cancelled"}
-          onClick={(event) => {
-            event.stopPropagation();
-            onRegisterPayment(r);
-          }}
-        >
-          <CheckCircle2 />
-          Dar baixa
-        </Button>
+        <div className="flex justify-end gap-2">
+          {hasPaymentProof(r) ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpenProof(r);
+              }}
+            >
+              <Paperclip />
+              Comprovante
+            </Button>
+          ) : null}
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!canManage || r.status === "paid" || r.status === "cancelled"}
+            onClick={(event) => {
+              event.stopPropagation();
+              onRegisterPayment(r);
+            }}
+          >
+            <CheckCircle2 />
+            Dar baixa
+          </Button>
+        </div>
       ),
     },
   ];
@@ -1580,6 +1254,9 @@ function buildFinancialEventColumns(extraLabel: string): DataColumn<FinancialTit
 
 type NegotiationPaymentRow = {
   simulation: Simulation;
+  /** Todos os títulos previstos da simulação, inclusive os que não travam o pedido. */
+  allPayables: FinancialTitle[];
+  /** Só o que precisa ser pago para a simulação virar pedido. */
   payables: FinancialTitle[];
   amount: number;
   paidAmount: number;
@@ -1602,7 +1279,9 @@ type FinancialOrderRow = {
 function buildFinancialOrderRows(orders: Order[], titles: FinancialTitle[]): FinancialOrderRow[] {
   return orders
     .map((order) => {
-      const orderTitles = titles.filter((title) => title.orderId === order.id);
+      const orderTitles = titles.filter(
+        (title) => title.orderId === order.id && title.status !== "cancelled",
+      );
       const amount = roundCurrency(orderTitles.reduce((sum, title) => sum + title.amount, 0));
       const paidAmount = roundCurrency(
         orderTitles.reduce((sum, title) => sum + Math.min(title.paidAmount, title.amount), 0),
@@ -1690,8 +1369,8 @@ function buildFinancialOrderColumns(
 }
 
 function buildNegotiationPaymentColumns(
-  onGeneratePayment: (row: NegotiationPaymentRow) => void,
   onPay: (row: NegotiationPaymentRow) => void,
+  canManage: boolean,
 ): DataColumn<NegotiationPaymentRow>[] {
   return [
     {
@@ -1709,11 +1388,11 @@ function buildNegotiationPaymentColumns(
     {
       key: "due",
       header: "Vencimento",
-      cell: (row) => (row.dueDate ? formatDate(row.dueDate) : "Gerar pagamentos"),
+      cell: (row) => (row.dueDate ? formatDate(row.dueDate) : "-"),
     },
     {
       key: "value",
-      header: "Valor previsto",
+      header: "Pagar ao fornecedor",
       className: "text-right",
       cell: (row) => <span className="font-medium">{formatCurrency(row.amount)}</span>,
     },
@@ -1746,19 +1425,15 @@ function buildNegotiationPaymentColumns(
       cell: (row) => (
         <Button
           size="sm"
-          variant={row.payables.length ? "outline" : "soft"}
-          disabled={row.remainingAmount <= 0 && row.payables.length > 0}
+          variant="outline"
+          disabled={!canManage || (row.remainingAmount <= 0 && row.payables.length > 0)}
           onClick={(event) => {
             event.stopPropagation();
-            if (row.payables.length) {
-              onPay(row);
-            } else {
-              onGeneratePayment(row);
-            }
+            onPay(row);
           }}
         >
-          {row.payables.length ? <CheckCircle2 /> : <Plus />}
-          {row.payables.length ? "Fazer pagamento" : "Gerar pagamentos"}
+          <CheckCircle2 />
+          Fazer pagamento
         </Button>
       ),
     },
@@ -1777,6 +1452,12 @@ function getPayableTypeLabel(title: FinancialTitle): string {
     "CUSTO-FISCAL": "Custo fiscal",
     FINANCEIRO: "Financeiro",
     SEGURO: "Seguro",
+    STRINT: "STRINT",
+    "PIS-E-COFINS": "PIS/COFINS",
+    IMPOSTOS: "Impostos",
+    COMPLEMENTO: "Complemento",
+    "CHAPA-DESCARGA": "Chapa/Descarga",
+    OUTROS: "Outros",
     PALLETS: "Pallets",
     TRIBUTOS: "Tributos",
   };
@@ -1787,11 +1468,15 @@ function getPayableTypeLabel(title: FinancialTitle): string {
 
 function buildNegotiationPaymentRow(
   simulation: Simulation,
-  payables: FinancialTitle[],
+  allPayables: FinancialTitle[],
 ): NegotiationPaymentRow {
+  const payables = getRequiredPayablesForSimulation(allPayables, simulation.id);
   const referencePayables = payables.length
     ? payables
-    : createPreOrderPayableTitlesFromSimulation(simulation);
+    : getRequiredPayablesForSimulation(
+        createPreOrderPayableTitlesFromSimulation(simulation),
+        simulation.id,
+      );
   const amount = roundCurrency(referencePayables.reduce((sum, title) => sum + title.amount, 0));
   const paidAmount = roundCurrency(
     payables.reduce((sum, title) => sum + Math.min(title.paidAmount, title.amount), 0),
@@ -1814,6 +1499,7 @@ function buildNegotiationPaymentRow(
 
   return {
     simulation,
+    allPayables,
     payables,
     amount,
     paidAmount,
@@ -1825,27 +1511,15 @@ function buildNegotiationPaymentRow(
   };
 }
 
-type BillingForm = {
-  invoiceNumber: string;
-  invoiceAmount: string;
-  invoiceIssuedAt: string;
-  billingDueDate: string;
-  billingNotes: string;
-};
-
 type PaymentForm = {
-  amount: string;
+  amount: number;
   proofFile: File | null;
 };
 
-type PaymentProofOptions = {
-  proofFileName?: string;
-  proofFilePath?: string;
-  proofAttachedAt?: string;
-  proofAttachedBy?: string;
-};
-
-function buildBillingOrderColumns(onSelect: (order: Order) => void): DataColumn<Order>[] {
+function buildBillingOrderColumns(
+  onSelect: (order: Order) => void,
+  canManage: boolean,
+): DataColumn<Order>[] {
   return [
     {
       key: "number",
@@ -1884,14 +1558,14 @@ function buildBillingOrderColumns(onSelect: (order: Order) => void): DataColumn<
       cell: (order) => (
         <Button
           size="sm"
-          variant="outline"
+          disabled={!canManage}
           onClick={(event) => {
             event.stopPropagation();
             onSelect(order);
           }}
         >
           <ReceiptText />
-          Faturar
+          Registrar NF
         </Button>
       ),
     },
@@ -1900,31 +1574,19 @@ function buildBillingOrderColumns(onSelect: (order: Order) => void): DataColumn<
 
 function FinancialTitleCard({
   title,
-  actionLabel,
-  onGenerate,
   columns,
   titles,
   emptyDescription,
-  hideAction = false,
 }: {
   title: string;
-  actionLabel: string;
-  onGenerate: () => void;
   columns: DataColumn<FinancialTitle>[];
   titles: FinancialTitle[];
   emptyDescription: string;
-  hideAction?: boolean;
 }) {
   return (
     <Card className="shadow-card">
       <CardHeader className="flex-row items-center justify-between space-y-0">
         <CardTitle>{title}</CardTitle>
-        {hideAction ? null : (
-          <Button size="sm" variant="soft" onClick={onGenerate}>
-            <Plus />
-            {actionLabel}
-          </Button>
-        )}
       </CardHeader>
       <CardContent>
         <Tabs defaultValue="all">
@@ -1985,8 +1647,8 @@ function FinancialOrderCard({
 }: {
   title: string;
   description: string;
-  actionLabel: string;
-  onGenerate: () => void;
+  actionLabel?: string;
+  onGenerate?: () => void;
   columns: DataColumn<FinancialOrderRow>[];
   rows: FinancialOrderRow[];
   selectedOrderId: string | null;
@@ -2007,10 +1669,12 @@ function FinancialOrderCard({
             </p>
           ) : null}
         </div>
-        <Button size="sm" variant="soft" onClick={onGenerate}>
-          <Plus />
-          {actionLabel}
-        </Button>
+        {onGenerate ? (
+          <Button size="sm" variant="soft" onClick={onGenerate}>
+            <Plus />
+            {actionLabel}
+          </Button>
+        ) : null}
       </CardHeader>
       <CardContent>
         <DataTable
@@ -2026,62 +1690,26 @@ function FinancialOrderCard({
 }
 
 function updateOrderBilling(order: Order, titles: FinancialTitle[]): Order {
-  // Regra (fix: separate freight release from financial invoicing): o faturamento
-  // é uma frente paralela e NÃO altera o status operacional do pedido (que segue
-  // sendo controlado pela conversão e pelo avanço do frete). Aqui só atualizamos o
-  // progresso de faturamento; o rótulo "Aguardando faturamento/Faturado" é derivado.
+  // Baixar um recebimento só atualiza o progresso; a etapa do pedido não muda.
   const billingProgress = calculateBillingProgress(titles, order.totalValue);
   return {
     ...order,
-    billingProgress,
-  };
-}
-
-function createEmptyBillingForm(): BillingForm {
-  const today = toDateInput(new Date().toISOString());
-  return {
-    invoiceNumber: "",
-    invoiceAmount: "",
-    invoiceIssuedAt: today,
-    billingDueDate: today,
-    billingNotes: "",
+    // Não reabre um pedido cujo saldo foi encerrado como desconto no faturamento.
+    billingProgress: Math.max(order.billingProgress, billingProgress),
   };
 }
 
 function createEmptyPaymentForm(): PaymentForm {
   return {
-    amount: "",
+    amount: 0,
     proofFile: null,
   };
-}
-
-function getRemainingBillingAmount(order: Order, titles: FinancialTitle[]) {
-  const billedAmount = getBilledAmount(
-    titles.filter((title) => title.orderId === order.id && title.type === "receivable"),
-  );
-  return Math.max(0, roundCurrency(order.totalValue - billedAmount));
-}
-
-function getBilledAmount(titles: FinancialTitle[]) {
-  return roundCurrency(
-    titles
-      .filter((title) => title.type === "receivable" && title.status !== "cancelled")
-      .reduce((sum, title) => sum + title.amount, 0),
-  );
 }
 
 function upsertTitleInMemory(titles: FinancialTitle[], title: FinancialTitle) {
   const exists = titles.some((item) => item.id === title.id);
   if (exists) return titles.map((item) => (item.id === title.id ? title : item));
   return [title, ...titles];
-}
-
-function getDefaultDueDate(order: Order) {
-  const days = order.paymentTerms.match(/\d+/)?.[0];
-  const dueDays = days ? Number(days) : 28;
-  const base = new Date();
-  base.setDate(base.getDate() + (Number.isFinite(dueDays) ? dueDays : 28));
-  return base.toISOString();
 }
 
 function dateInputToIso(value: string) {
@@ -2101,22 +1729,6 @@ function formatCurrencyInput(value: number) {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
-}
-
-function slugify(value: string) {
-  return (
-    value
-      .toLowerCase()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "") || crypto.randomUUID()
-  );
-}
-
-function addUnique(values: string[], value: string) {
-  if (values.includes(value)) return values;
-  return [...values, value];
 }
 
 function addUniqueText(current: string, value: string) {
@@ -2146,6 +1758,7 @@ function roundCurrency(value: number) {
 function buildCashflow(titles: FinancialTitle[]) {
   const byMonth = new Map<string, { month: string; entradas: number; saidas: number }>();
   titles.forEach((title) => {
+    if (title.status === "cancelled") return;
     const date = new Date(title.dueDate);
     const month = Number.isNaN(date.getTime())
       ? "Sem data"

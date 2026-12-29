@@ -1,5 +1,5 @@
-import { Input } from "@/components/ui/input";
+import { NumberInput, type NumberInputProps } from "@/components/app/number-input";
 
-export function PercentageInput(props: React.ComponentProps<typeof Input>) {
-  return <Input inputMode="decimal" placeholder="0,0%" {...props} />;
+export function PercentageInput(props: NumberInputProps) {
+  return <NumberInput suffix="%" minDigits={2} maxDigits={2} {...props} />;
 }

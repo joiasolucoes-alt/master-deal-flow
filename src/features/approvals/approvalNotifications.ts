@@ -33,7 +33,7 @@ export function buildGestorApprovalNotifications(
     {
       id: `not-${seed}-freight`,
       title: "Nova operação disponível para preparação",
-      description: `${simulation.number} foi aprovada pelo Gestor e já aparece em Fretes para preparação logística. Execução bloqueada até virar pedido.`,
+      description: `${simulation.number} foi aprovada pelo Gestor e já aparece em Fretes para você se preparar. A contratação abre depois do pagamento e da NF.`,
       type: "info",
       createdAt,
       unread: true,

@@ -7,17 +7,7 @@ import { Timeline } from "@/components/app/timeline";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
-import { Textarea } from "@/components/ui/textarea";
 import {
   Table,
   TableBody,
@@ -26,13 +16,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import type { FinancialTitle, Order } from "@/data/types";
 import { useAppContext } from "@/features/app/app-context";
-import {
-  calculateBillingProgress,
-  getFinancialTitleStatus,
-} from "@/features/finance/financialTitleHelpers";
-import { createFreightFromOrder } from "@/features/freights/freightHelpers";
+import { BillingDialog } from "@/features/finance/billing-dialog";
 import {
   getOrderBillingLabel,
   getOrderFreightLabel,
@@ -47,7 +32,6 @@ import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
 import { hasPermission } from "@/lib/permissions";
 import { filterOrdersForUser } from "@/lib/visibility";
 import { toast } from "sonner";
-import { createWalletEntry, upsertWalletEntry } from "@/features/negotiation-wallets";
 import { NegotiationWalletSection } from "@/features/negotiation-wallets-ui";
 
 export const Route = createFileRoute("/_app/pedidos/$id")({
@@ -64,15 +48,10 @@ function OrderDetailPage() {
     realizedResults,
     negotiationWallets,
     opportunityPools,
-    upsertFinancialTitle,
-    upsertOrder,
-    upsertFreight,
     upsertNegotiationWallet,
     transferNegotiationWalletToPool,
-    addNotification,
   } = useAppContext();
   const [billingOpen, setBillingOpen] = useState(false);
-  const [billingForm, setBillingForm] = useState<BillingForm>(() => createEmptyBillingForm());
   const [driverSummary, setDriverSummary] = useState<DriverAccessSummary | null>(null);
   const orderFreight = freights.find((freight) => freight.orderId === id);
   const orderFreightId = orderFreight?.id;
@@ -136,7 +115,6 @@ function OrderDetailPage() {
       return;
     }
 
-    setBillingForm(createBillingForm(order, financialTitles));
     setBillingOpen(true);
   };
 
@@ -148,145 +126,6 @@ function OrderDetailPage() {
       toast.error(error instanceof Error ? error.message : "Não foi possível abrir o comprovante.");
     }
   }
-
-  const handleRegisterBilling = () => {
-    const invoiceNumber = billingForm.invoiceNumber.trim();
-    const invoiceAmount = parseCurrencyInput(billingForm.invoiceAmount);
-    if (!invoiceNumber) {
-      toast.error("Informe o número da NF.");
-      return;
-    }
-    if (invoiceAmount <= 0) {
-      toast.error("Informe um valor faturado maior que zero.");
-      return;
-    }
-    if (!billingForm.invoiceIssuedAt || !billingForm.billingDueDate) {
-      toast.error("Informe a emissão e o vencimento da NF.");
-      return;
-    }
-    if (!canRegisterBilling) {
-      toast.error("Seu perfil não pode registrar faturamento.");
-      return;
-    }
-    const remaining = getRemainingBillingAmount(order, financialTitles);
-    if (remaining <= 0) {
-      toast.info("Pedido já está totalmente faturado.");
-      return;
-    }
-    if (invoiceAmount > remaining + 0.01) {
-      toast.error(`Valor acima do restante a faturar (${formatCurrency(remaining)}).`);
-      return;
-    }
-
-    const now = new Date().toISOString();
-    const title: FinancialTitle = {
-      id: `fin-${order.id}-${slugify(invoiceNumber)}`,
-      orderId: order.id,
-      orderNumber: order.number,
-      client: order.client,
-      titleNumber: invoiceNumber,
-      type: "receivable",
-      status: "open",
-      dueDate: dateInputToIso(billingForm.billingDueDate),
-      amount: invoiceAmount,
-      paidAmount: 0,
-      paymentMethod: order.paymentTerms,
-      bankName: "",
-      invoiceNumber,
-      invoiceIssuedAt: dateInputToIso(billingForm.invoiceIssuedAt),
-      notes: billingForm.billingNotes || `Faturamento registrado para o pedido ${order.number}.`,
-      owner: order.owner,
-      unit: order.unit,
-      createdAt: now,
-    };
-    title.status = getFinancialTitleStatus(title);
-
-    const nextTitles = upsertTitleInMemory(financialTitles, title).filter(
-      (item) => item.orderId === order.id && item.type === "receivable",
-    );
-    const updatedOrder = updateOrderBilling(
-      {
-        ...order,
-        invoiceNumber,
-        invoiceAmount: getBilledAmount(nextTitles),
-        invoiceIssuedAt: title.invoiceIssuedAt,
-        billingDueDate: title.dueDate,
-        billingNotes: billingForm.billingNotes,
-        billedAt: now,
-        billedBy: auth.user?.name ?? auth.user?.email ?? "Financeiro",
-        documents: addUnique(
-          order.documents,
-          `${invoiceNumber} - ${formatCurrency(invoiceAmount)}`,
-        ),
-        notes: addUnique(
-          order.notes,
-          `Faturamento ${invoiceNumber} registrado em ${formatDate(now)}.`,
-        ),
-        timeline: addTimelineEvent(order, {
-          title: "Nota fiscal registrada",
-          description: `${invoiceNumber} registrada no valor de ${formatCurrency(invoiceAmount)}.`,
-          date: now,
-        }),
-      },
-      nextTitles,
-    );
-
-    upsertFinancialTitle(title);
-    upsertOrder(updatedOrder);
-    // Notifica o Comercial (dono do pedido) que o faturamento foi registrado.
-    addNotification({
-      title: `Faturamento registrado — ${order.number}`,
-      description: `${invoiceNumber} no valor de ${formatCurrency(invoiceAmount)} registrado por ${
-        auth.user?.name ?? "Financeiro"
-      }.`,
-      type: "success",
-      entityType: "order",
-      entityId: order.id,
-      targetUserName: order.owner,
-      targetRole: "Comercial",
-      href: `/pedidos/${order.id}`,
-    });
-    // Assim que o faturamento libera o pedido, o frete é gerado automaticamente
-    // (sem botão manual) e fica disponível para o perfil Frete acompanhar/executar.
-    if (
-      updatedOrder.status === "Frete liberado" &&
-      !freights.some((freight) => freight.orderId === updatedOrder.id)
-    ) {
-      upsertFreight(createFreightFromOrder(updatedOrder));
-    }
-    const discount = roundCurrency(
-      getRemainingBillingAmount(order, financialTitles) - invoiceAmount,
-    );
-    if (wallet && discount > 0) {
-      upsertNegotiationWallet(
-        upsertWalletEntry(
-          wallet,
-          createWalletEntry({
-            walletId: wallet.id,
-            organizationId: wallet.organizationId,
-            simulationId: wallet.simulationId,
-            orderId: wallet.orderId,
-            entryType: "automatic",
-            category: "discount_given",
-            sourceModule: "financial",
-            amount: discount,
-            direction: "debit",
-            description: "Desconto comercial ou faturamento abaixo do saldo previsto",
-            referenceId: title.id,
-            createdBy: auth.user?.id ?? auth.user?.email,
-            metadata: { invoiceNumber, invoiceAmount },
-          }),
-        ),
-      );
-    }
-    setBillingOpen(false);
-    setBillingForm(createEmptyBillingForm());
-    toast.success(
-      updatedOrder.status === "Aguardando frete"
-        ? "Faturamento concluído. Pedido liberado para frete."
-        : "Faturamento parcial registrado.",
-    );
-  };
 
   return (
     <div className="space-y-6">
@@ -316,110 +155,13 @@ function OrderDetailPage() {
         }
       />
 
-      <Dialog open={billingOpen} onOpenChange={setBillingOpen}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>Registrar faturamento/NF</DialogTitle>
-            <DialogDescription>
-              Registro interno dos dados de faturamento/NF (o sistema não emite nota fiscal
-              oficial). Gera as contas a receber e libera o pedido para a próxima etapa.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="grid gap-4 md:grid-cols-2">
-            <label className="space-y-1 text-sm font-medium">
-              <span>NF</span>
-              <Input
-                value={billingForm.invoiceNumber}
-                onChange={(event) =>
-                  setBillingForm((current) => ({
-                    ...current,
-                    invoiceNumber: event.target.value,
-                  }))
-                }
-                placeholder="Ex: NF 587102"
-              />
-            </label>
-            <label className="space-y-1 text-sm font-medium">
-              <span>Valor faturado</span>
-              <Input
-                value={billingForm.invoiceAmount}
-                onChange={(event) =>
-                  setBillingForm((current) => ({
-                    ...current,
-                    invoiceAmount: event.target.value,
-                  }))
-                }
-                placeholder="0,00"
-              />
-            </label>
-            <label className="space-y-1 text-sm font-medium">
-              <span>Emissão</span>
-              <Input
-                type="date"
-                value={billingForm.invoiceIssuedAt}
-                onChange={(event) =>
-                  setBillingForm((current) => ({
-                    ...current,
-                    invoiceIssuedAt: event.target.value,
-                  }))
-                }
-              />
-            </label>
-            <label className="space-y-1 text-sm font-medium">
-              <span>Vencimento</span>
-              <Input
-                type="date"
-                value={billingForm.billingDueDate}
-                onChange={(event) =>
-                  setBillingForm((current) => ({
-                    ...current,
-                    billingDueDate: event.target.value,
-                  }))
-                }
-              />
-            </label>
-          </div>
-
-          <label className="block space-y-1 text-sm font-medium">
-            <span>Observação do faturamento</span>
-            <Textarea
-              value={billingForm.billingNotes}
-              onChange={(event) =>
-                setBillingForm((current) => ({
-                  ...current,
-                  billingNotes: event.target.value,
-                }))
-              }
-              placeholder="Notas internas, condição especial ou orientação para o pedido."
-            />
-          </label>
-
-          <div className="text-sm text-muted-foreground">
-            Restante a faturar:{" "}
-            <strong className="text-foreground">
-              {formatCurrency(getRemainingBillingAmount(order, financialTitles))}
-            </strong>
-          </div>
-
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setBillingOpen(false)}>
-              Cancelar
-            </Button>
-            <Button onClick={handleRegisterBilling}>
-              <FileText />
-              Registrar faturamento
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <BillingDialog order={billingOpen ? order : null} onClose={() => setBillingOpen(false)} />
 
       <div className="flex flex-wrap items-center gap-3">
-        {/* Status separados por área (fix: separate freight release from financial invoicing):
-            geral (operacional), frete (liberação) e faturamento seguem em paralelo. */}
+        {/* Um pedido tem três situações próprias: geral, frete e faturamento. */}
         <StatusBadge status={getOrderGeneralLabel(order)} />
         <Badge variant="outline" className="rounded-full">
-          Frete: {getOrderFreightLabel(order, financialTitles)}
+          Frete: {getOrderFreightLabel(order)}
         </Badge>
         <Badge variant="outline" className="rounded-full text-muted-foreground">
           Faturamento: {getOrderBillingLabel(order)}
@@ -668,144 +410,4 @@ function Bar({ label, value }: { label: string; value: number }) {
       <Progress value={value} className="h-2" />
     </div>
   );
-}
-
-type BillingForm = {
-  invoiceNumber: string;
-  invoiceAmount: string;
-  invoiceIssuedAt: string;
-  billingDueDate: string;
-  billingNotes: string;
-};
-
-function createBillingForm(order: Order, titles: FinancialTitle[]): BillingForm {
-  const remainingAmount = getRemainingBillingAmount(order, titles);
-  return {
-    invoiceNumber: order.invoiceNumber ?? `NF ${order.number.replace(/\D/g, "").slice(-6)}`,
-    invoiceAmount: formatCurrencyInput(remainingAmount || order.totalValue),
-    invoiceIssuedAt: toDateInput(order.invoiceIssuedAt ?? new Date().toISOString()),
-    billingDueDate: toDateInput(order.billingDueDate ?? getDefaultDueDate(order)),
-    billingNotes: order.billingNotes ?? "",
-  };
-}
-
-function createEmptyBillingForm(): BillingForm {
-  const today = toDateInput(new Date().toISOString());
-  return {
-    invoiceNumber: "",
-    invoiceAmount: "",
-    invoiceIssuedAt: today,
-    billingDueDate: today,
-    billingNotes: "",
-  };
-}
-
-function updateOrderBilling(order: Order, titles: FinancialTitle[]): Order {
-  // Regra (fix: separate freight release from financial invoicing): faturamento é
-  // frente paralela e não altera o status operacional do pedido. O rótulo de
-  // faturamento é derivado (ver getOrderBillingLabel em orderStatus.ts).
-  const billingProgress = calculateBillingProgress(titles, order.totalValue);
-  return {
-    ...order,
-    billingProgress,
-  };
-}
-
-function getRemainingBillingAmount(order: Order, titles: FinancialTitle[]) {
-  const billedAmount = getBilledAmount(
-    titles.filter((title) => title.orderId === order.id && title.type === "receivable"),
-  );
-  return Math.max(0, roundCurrency(order.totalValue - billedAmount));
-}
-
-function getBilledAmount(titles: FinancialTitle[]) {
-  return roundCurrency(
-    titles
-      .filter((title) => title.type === "receivable" && title.status !== "cancelled")
-      .reduce((sum, title) => sum + title.amount, 0),
-  );
-}
-
-function upsertTitleInMemory(titles: FinancialTitle[], title: FinancialTitle) {
-  const exists = titles.some((item) => item.id === title.id);
-  if (exists) return titles.map((item) => (item.id === title.id ? title : item));
-  return [title, ...titles];
-}
-
-function getDefaultDueDate(order: Order) {
-  const days = order.paymentTerms.match(/\d+/)?.[0];
-  const dueDays = days ? Number(days) : 28;
-  const base = new Date();
-  base.setDate(base.getDate() + (Number.isFinite(dueDays) ? dueDays : 28));
-  return base.toISOString();
-}
-
-function addTimelineEvent(
-  order: Order,
-  event: { title: string; description: string; date: string },
-) {
-  const exists = order.timeline.some(
-    (item) => item.title === event.title && item.description === event.description,
-  );
-  if (exists) return order.timeline;
-  return [
-    ...order.timeline,
-    {
-      id: `evt-${order.id}-billing-${Date.now()}`,
-      title: event.title,
-      description: event.description,
-      date: event.date,
-      completed: true,
-    },
-  ];
-}
-
-function dateInputToIso(value: string) {
-  if (!value) return new Date().toISOString();
-  const date = new Date(`${value}T12:00:00`);
-  return Number.isNaN(date.getTime()) ? new Date().toISOString() : date.toISOString();
-}
-
-function toDateInput(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toISOString().slice(0, 10);
-}
-
-function formatCurrencyInput(value: number) {
-  return roundCurrency(value).toLocaleString("pt-BR", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-}
-
-function slugify(value: string) {
-  return (
-    value
-      .toLowerCase()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "") || crypto.randomUUID()
-  );
-}
-
-function addUnique(values: string[], value: string) {
-  if (values.includes(value)) return values;
-  return [...values, value];
-}
-
-function parseCurrencyInput(value: string) {
-  const normalized = value
-    .trim()
-    .replace(/\s/g, "")
-    .replace(/[R$]/g, "")
-    .replace(/\./g, "")
-    .replace(",", ".");
-  const parsed = Number(normalized);
-  return Number.isFinite(parsed) ? roundCurrency(parsed) : 0;
-}
-
-function roundCurrency(value: number) {
-  return Math.round(value * 100) / 100;
 }

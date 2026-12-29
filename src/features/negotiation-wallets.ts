@@ -6,7 +6,7 @@ import type {
   Simulation,
   User,
 } from "@/data/types";
-import { getExpenseTotal, getSimulationTotals } from "@/lib/calculations";
+import { getExpenseBases, getExpenseTotal, getSimulationTotals } from "@/lib/calculations";
 
 export type NegotiationWalletStatus = "open" | "locked" | "closed" | "transferred" | "cancelled";
 export type WalletEntryDirection = "credit" | "debit";
@@ -586,11 +586,7 @@ export function reverseEntriesByReference(
 export function getExpectedExpense(simulation: Simulation | undefined, type: ExpenseItem["type"]) {
   if (!simulation) return 0;
   const totals = getSimulationTotals(simulation);
-  const bases = {
-    revenue: totals.revenue,
-    purchaseTotal: totals.purchaseTotal,
-    grossProfit: totals.grossProfit,
-  };
+  const bases = getExpenseBases(totals);
   return roundCurrency(
     simulation.expenseItems
       .filter((expense) => expense.type === type)

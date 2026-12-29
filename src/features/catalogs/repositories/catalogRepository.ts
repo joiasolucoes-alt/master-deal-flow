@@ -34,6 +34,29 @@ function requireClient(): SupabaseClient {
   return client;
 }
 
+const PAGE_SIZE = 1000;
+
+/**
+ * O Supabase devolve no máximo 1000 linhas por consulta: sem paginar, tudo que
+ * vinha depois disso sumia da busca de produtos sem nenhum aviso.
+ */
+async function selectAll<T>(table: string, orderBy: string): Promise<T[]> {
+  await ensureSupabaseSession();
+  const client = requireClient();
+  const rows: T[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await client
+      .from(table)
+      .select("*")
+      .order(orderBy)
+      .order("id")
+      .range(from, from + PAGE_SIZE - 1);
+    if (error) throw error;
+    rows.push(...((data ?? []) as T[]));
+    if ((data ?? []).length < PAGE_SIZE) return rows;
+  }
+}
+
 function externalId(prefix: string, value: string) {
   return value.startsWith(`${prefix}-`) ? value : `${prefix}-${value}`;
 }
@@ -121,11 +144,7 @@ function productToRow(product: Product): Record<string, unknown> {
 export function createSupabaseCatalogRepository() {
   return {
     async listClients() {
-      await ensureSupabaseSession();
-      const client = requireClient();
-      const { data, error } = await client.from("clients").select("*").order("name");
-      if (error) throw error;
-      return ((data ?? []) as ClientRow[]).map(rowToClient);
+      return (await selectAll<ClientRow>("clients", "name")).map(rowToClient);
     },
 
     async saveClient(value: Client) {
@@ -142,11 +161,7 @@ export function createSupabaseCatalogRepository() {
     },
 
     async listSuppliers() {
-      await ensureSupabaseSession();
-      const client = requireClient();
-      const { data, error } = await client.from("suppliers").select("*").order("name");
-      if (error) throw error;
-      return ((data ?? []) as SupplierRow[]).map(rowToSupplier);
+      return (await selectAll<SupplierRow>("suppliers", "name")).map(rowToSupplier);
     },
 
     async saveSupplier(value: Supplier) {
@@ -163,11 +178,7 @@ export function createSupabaseCatalogRepository() {
     },
 
     async listProducts() {
-      await ensureSupabaseSession();
-      const client = requireClient();
-      const { data, error } = await client.from("products").select("*").order("description");
-      if (error) throw error;
-      return ((data ?? []) as ProductRow[]).map(rowToProduct);
+      return (await selectAll<ProductRow>("products", "description")).map(rowToProduct);
     },
 
     async saveProduct(value: Product) {

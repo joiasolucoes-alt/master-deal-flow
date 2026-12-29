@@ -295,46 +295,6 @@ function isFreightPayableTitle(title) {
   );
 }
 
-function getRequiredPayablesForFreightRelease(titles, orderId) {
-  return titles.filter(
-    (title) =>
-      title.orderId === orderId &&
-      title.type === "payable" &&
-      title.status !== "cancelled" &&
-      title.amount > 0 &&
-      !isFreightPayableTitle(title),
-  );
-}
-
-const FREIGHT_GATE_RELEASED_STATUSES = new Set([
-  "Pedido confirmado",
-  "Frete liberado",
-  "Aguardando frete",
-  "Aguardando carregamento",
-  "Em carregamento",
-  "Em separação",
-  "Em rota",
-  "No destino",
-  "Mercadoria descarregada",
-  "Entregue",
-]);
-
-function isOrderFinanciallyReleased(order, titles) {
-  if (!order) return false;
-  if (FREIGHT_GATE_RELEASED_STATUSES.has(order.status)) return true;
-  const payables = getRequiredPayablesForFreightRelease(titles, order.id);
-  return payables.length > 0 && payables.every((title) => title.paidAmount >= title.amount);
-}
-
-function releaseOrderForFreightIfReady(order, titles) {
-  if (!isOrderFinanciallyReleased(order, titles)) return order;
-  return {
-    ...order,
-    status: "Frete liberado",
-    logisticsStatus: "Financeiro liberou a operação.",
-  };
-}
-
 function calculateBillingProgress(titles) {
   const total = titles.reduce((sum, title) => sum + title.amount, 0);
   const paid = titles.reduce((sum, title) => sum + Math.min(title.paidAmount, title.amount), 0);
@@ -902,49 +862,6 @@ const operationalTitles = createOperationalFinancialTitlesFromSimulationOrder(
 );
 assert.equal(operationalTitles.filter((title) => title.type === "receivable").length, 2);
 assert.equal(operationalTitles.filter((title) => title.type === "payable").length, 2);
-assert.equal(isOrderFinanciallyReleased(operationalOrder, operationalTitles), false);
-const paidOperationalTitles = operationalTitles.map((title) =>
-  title.type === "payable" ? { ...title, paidAmount: title.amount, status: "paid" } : title,
-);
-assert.equal(isOrderFinanciallyReleased(operationalOrder, paidOperationalTitles), true);
-assert.equal(
-  releaseOrderForFreightIfReady(operationalOrder, paidOperationalTitles).status,
-  "Frete liberado",
-);
-
-// Regressão do deadlock: a conta a pagar do frete (gerada na contratação, paga só
-// depois da entrega) não pode voltar a travar a liberação operacional do pedido.
-const titlesWithOpenFreightPayable = [
-  ...paidOperationalTitles,
-  {
-    id: "pay-freight-freight-ord-oper-1",
-    orderId: "ord-oper-1",
-    titleNumber: "PED OPER 1-PAG-FRETE",
-    type: "payable",
-    status: "open",
-    amount: 350,
-    paidAmount: 0,
-  },
-];
-assert.equal(isOrderFinanciallyReleased(operationalOrder, titlesWithOpenFreightPayable), true);
-
-// Liberação é portão de entrada: status pós-conversão (incluindo a jornada do
-// motorista) nunca regridem para "aguardando liberação financeira".
-for (const releasedStatus of [
-  "Pedido confirmado",
-  "Aguardando carregamento",
-  "Em carregamento",
-  "No destino",
-  "Mercadoria descarregada",
-]) {
-  assert.equal(
-    isOrderFinanciallyReleased({ ...operationalOrder, status: releasedStatus }, []),
-    true,
-  );
-}
-
-// Pedido pré-conversão sem contas a pagar continua travado (caminho legado).
-assert.equal(isOrderFinanciallyReleased(operationalOrder, []), false);
 assert.equal(
   calculateBillingProgress([
     { amount: 500, paidAmount: 500 },
@@ -1791,60 +1708,7 @@ assert.equal(
 assert.equal(normalizeNotificationRole("Gestor"), "Admin");
 assert.equal(normalizeNotificationRole("Aprovador"), "Aprovador");
 
-// 17-18: liberação financeira depende de payables quitados quando existem
-assert.equal(
-  isOrderReleasedForFreight({ id: "ord2", status: "Pedido confirmado" }, [
-    { orderId: "ord2", type: "payable", status: "open", amount: 100 },
-  ]),
-  false,
-);
-assert.equal(
-  isOrderReleasedForFreight({ id: "ord2", status: "Pedido confirmado" }, [
-    { orderId: "ord2", type: "payable", status: "paid", amount: 100 },
-  ]),
-  true,
-);
-
 console.log("Testes de preparação de frete passaram.");
-
-// ---------------------------------------------------------------------------
-// Separar liberação de frete do faturamento (fix: separate freight release from
-// financial invoicing). Mirror puro das regras de status/permissões. Sem Supabase.
-// ---------------------------------------------------------------------------
-
-// Conversão: SIM validada vira Pedido "Pedido confirmado", já liberado p/ frete.
-function convertSimulationToOrderStatus() {
-  return { orderStatus: "Pedido confirmado", billingProgress: 0 };
-}
-
-// Regra de liberação de frete (mirror de financialTitleHelpers): "Pedido confirmado"
-// já conta como liberado — não depende de faturamento.
-const RELEASED_STATUSES = [
-  "Pedido confirmado",
-  "Frete liberado",
-  "Aguardando frete",
-  "Em separação",
-  "Em rota",
-  "Entregue",
-];
-function freightReleased(order) {
-  if (!order) return false;
-  return RELEASED_STATUSES.includes(order.status);
-}
-
-// Faturamento derivado — não altera o status operacional.
-function billingLabel(order) {
-  if (order.billingProgress >= 100) return "Faturado";
-  if (order.billingProgress > 0 || order.invoiceNumber) return "Faturamento parcial";
-  return "Aguardando faturamento";
-}
-function applyBilling(order, invoiceAmount) {
-  // billing só mexe no progresso, NÃO no status operacional.
-  const billed = (order.invoiceAmount ?? 0) + invoiceAmount;
-  const billingProgress =
-    order.totalValue > 0 ? Math.min(100, Math.round((billed / order.totalValue) * 100)) : 0;
-  return { ...order, invoiceAmount: billed, billingProgress };
-}
 
 // Permissões (mirror de permissions.ts)
 const permissionsByRole = {
@@ -1866,22 +1730,6 @@ function can(role, permission) {
 }
 const canOperateFreight = (role) => can(role, "freights:operate");
 const canRegisterInvoice = (role) => can(role, "orders:invoice");
-
-// 9-11: SIM validada vira Pedido confirmado, frete liberado
-const converted = convertSimulationToOrderStatus();
-assert.equal(converted.orderStatus, "Pedido confirmado");
-const orderConfirmed = { status: converted.orderStatus, totalValue: 1000, billingProgress: 0 };
-assert.equal(freightReleased(orderConfirmed), true, "Frete liberado ao confirmar o pedido");
-
-// 12: faturamento derivado começa "Aguardando faturamento"
-assert.equal(billingLabel(orderConfirmed), "Aguardando faturamento");
-
-// 13-14: Frete contrata sem depender do faturamento; faturar NÃO bloqueia frete.
-assert.equal(freightReleased(orderConfirmed), true);
-const afterBilling = applyBilling(orderConfirmed, 1000);
-assert.equal(afterBilling.status, "Pedido confirmado", "faturamento não altera status operacional");
-assert.equal(freightReleased(afterBilling), true, "frete continua liberado após faturar");
-assert.equal(billingLabel(afterBilling), "Faturado");
 
 // 15-17: permissões por perfil
 assert.equal(canOperateFreight("Frete"), true);

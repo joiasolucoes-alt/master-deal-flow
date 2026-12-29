@@ -59,6 +59,7 @@ import {
   buildRealizedResults,
   createClosedRealizedResultRecord,
   getOperationClosureState,
+  isCommissionPayable,
   payCommissionForRealizedResult,
   reopenRealizedResultRecord,
   summarizeRealizedResults,
@@ -111,6 +112,7 @@ function ReportsPage() {
     realizedResults: closedRealizedResults,
     freights,
     deliveries,
+    upsertFinancialTitle,
     upsertRealizedResult,
   } = useAppContext();
   const negotiations = useAppStore((store) => store.negotiations);
@@ -281,14 +283,33 @@ function ReportsPage() {
       }
       if (closedResult.commissionPaymentStatus === "paid") return;
 
-      const notes = window.prompt("Observação do pagamento da comissão", "") ?? "";
+      const notes = window.prompt("Observação do pagamento da comissão", "");
+      if (notes === null) return;
       upsertRealizedResult(
         payCommissionForRealizedResult(closedResult, auth.user?.name, notes.trim()),
       );
+      // Quita a conta a pagar da comissão pelo valor apurado no fechamento.
+      financialTitles
+        .filter(
+          (title) =>
+            title.orderId === row.orderId &&
+            isCommissionPayable(title) &&
+            title.status !== "paid" &&
+            title.status !== "cancelled",
+        )
+        .forEach((title) =>
+          upsertFinancialTitle({
+            ...title,
+            amount: closedResult.commissionTotal,
+            paidAmount: closedResult.commissionTotal,
+            status: "paid",
+            paidAt: new Date().toISOString(),
+          }),
+        );
       setCommissionStageFilter("paid");
       toast.success(`Comissão do pedido ${row.orderNumber} marcada como paga.`);
     },
-    [auth.user?.name, canCloseResults, upsertRealizedResult],
+    [auth.user?.name, canCloseResults, financialTitles, upsertFinancialTitle, upsertRealizedResult],
   );
   const handleReopenResult = useCallback(
     (closedResult: RealizedResultRecord | undefined) => {

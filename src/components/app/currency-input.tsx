@@ -1,5 +1,6 @@
-import { Input } from "@/components/ui/input";
+import { NumberInput, type NumberInputProps } from "@/components/app/number-input";
 
-export function CurrencyInput(props: React.ComponentProps<typeof Input>) {
-  return <Input inputMode="decimal" placeholder="R$ 0,00" {...props} />;
+/** Valor em R$ com milhar e centavos. Use `maxDigits={4}` para preço unitário. */
+export function CurrencyInput(props: NumberInputProps) {
+  return <NumberInput prefix="R$" minDigits={2} maxDigits={2} {...props} />;
 }
