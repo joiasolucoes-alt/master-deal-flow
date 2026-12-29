@@ -9,110 +9,50 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as LoginRouteImport } from './routes/login'
-import { Route as AppRouteImport } from './routes/_app'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as MotoristaTokenRouteImport } from './routes/motorista.$token'
-import { Route as AppSimulacoesRouteImport } from './routes/_app.simulacoes'
-import { Route as AppRelatoriosRouteImport } from './routes/_app.relatorios'
-import { Route as AppReajustesRouteImport } from './routes/_app.reajustes'
-import { Route as AppPoolOportunidadesRouteImport } from './routes/_app.pool-oportunidades'
-import { Route as AppPerfilRouteImport } from './routes/_app.perfil'
-import { Route as AppPedidosRouteImport } from './routes/_app.pedidos'
-import { Route as AppNegociacoesRouteImport } from './routes/_app.negociacoes'
-import { Route as AppFretesRouteImport } from './routes/_app.fretes'
-import { Route as AppFinanceiroRouteImport } from './routes/_app.financeiro'
-import { Route as AppEntregasRouteImport } from './routes/_app.entregas'
-import { Route as AppDashboardRouteImport } from './routes/_app.dashboard'
-import { Route as AppConfiguracoesRouteImport } from './routes/_app.configuracoes'
-import { Route as AppClientesRouteImport } from './routes/_app.clientes'
+import { Route as AppRouteImport } from './routes/_app'
+import { Route as LoginRouteImport } from './routes/login'
 import { Route as AppAprovacoesRouteImport } from './routes/_app.aprovacoes'
-import { Route as AppSimulacoesIndexRouteImport } from './routes/_app.simulacoes.index'
-import { Route as AppPedidosIndexRouteImport } from './routes/_app.pedidos.index'
-import { Route as AppNegociacoesIndexRouteImport } from './routes/_app.negociacoes.index'
+import { Route as AppClientesRouteImport } from './routes/_app.clientes'
+import { Route as AppConfiguracoesRouteImport } from './routes/_app.configuracoes'
+import { Route as AppDashboardRouteImport } from './routes/_app.dashboard'
+import { Route as AppEntregasRouteImport } from './routes/_app.entregas'
+import { Route as AppFinanceiroRouteImport } from './routes/_app.financeiro'
+import { Route as AppFretesRouteImport } from './routes/_app.fretes'
+import { Route as AppNegociacoesRouteImport } from './routes/_app.negociacoes'
+import { Route as AppPedidosRouteImport } from './routes/_app.pedidos'
+import { Route as AppPerfilRouteImport } from './routes/_app.perfil'
+import { Route as AppPoolOportunidadesRouteImport } from './routes/_app.pool-oportunidades'
+import { Route as AppReajustesRouteImport } from './routes/_app.reajustes'
+import { Route as AppRelatoriosRouteImport } from './routes/_app.relatorios'
+import { Route as AppSimulacoesRouteImport } from './routes/_app.simulacoes'
+import { Route as MotoristaTokenRouteImport } from './routes/motorista.$token'
 import { Route as AppClientesIndexRouteImport } from './routes/_app.clientes.index'
-import { Route as AppSimulacoesIdRouteImport } from './routes/_app.simulacoes.$id'
-import { Route as AppPedidosIdRouteImport } from './routes/_app.pedidos.$id'
-import { Route as AppNegociacoesIdRouteImport } from './routes/_app.negociacoes.$id'
 import { Route as AppClientesIdRouteImport } from './routes/_app.clientes.$id'
+import { Route as AppNegociacoesIndexRouteImport } from './routes/_app.negociacoes.index'
+import { Route as AppNegociacoesIdRouteImport } from './routes/_app.negociacoes.$id'
+import { Route as AppPedidosIndexRouteImport } from './routes/_app.pedidos.index'
+import { Route as AppPedidosIdRouteImport } from './routes/_app.pedidos.$id'
+import { Route as AppSimulacoesIndexRouteImport } from './routes/_app.simulacoes.index'
+import { Route as AppSimulacoesIdRouteImport } from './routes/_app.simulacoes.$id'
 
-const LoginRoute = LoginRouteImport.update({
-  id: '/login',
-  path: '/login',
+const IndexRoute = IndexRouteImport.update({
+  id: '/',
+  path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppRoute = AppRouteImport.update({
   id: '/_app',
   getParentRoute: () => rootRouteImport,
 } as any)
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
-const MotoristaTokenRoute = MotoristaTokenRouteImport.update({
-  id: '/motorista/$token',
-  path: '/motorista/$token',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AppSimulacoesRoute = AppSimulacoesRouteImport.update({
-  id: '/simulacoes',
-  path: '/simulacoes',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppRelatoriosRoute = AppRelatoriosRouteImport.update({
-  id: '/relatorios',
-  path: '/relatorios',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppReajustesRoute = AppReajustesRouteImport.update({
-  id: '/reajustes',
-  path: '/reajustes',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppPoolOportunidadesRoute = AppPoolOportunidadesRouteImport.update({
-  id: '/pool-oportunidades',
-  path: '/pool-oportunidades',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppPerfilRoute = AppPerfilRouteImport.update({
-  id: '/perfil',
-  path: '/perfil',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppPedidosRoute = AppPedidosRouteImport.update({
-  id: '/pedidos',
-  path: '/pedidos',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppNegociacoesRoute = AppNegociacoesRouteImport.update({
-  id: '/negociacoes',
-  path: '/negociacoes',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppFretesRoute = AppFretesRouteImport.update({
-  id: '/fretes',
-  path: '/fretes',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppFinanceiroRoute = AppFinanceiroRouteImport.update({
-  id: '/financeiro',
-  path: '/financeiro',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppEntregasRoute = AppEntregasRouteImport.update({
-  id: '/entregas',
-  path: '/entregas',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppDashboardRoute = AppDashboardRouteImport.update({
-  id: '/dashboard',
-  path: '/dashboard',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppConfiguracoesRoute = AppConfiguracoesRouteImport.update({
-  id: '/configuracoes',
-  path: '/configuracoes',
+const AppAprovacoesRoute = AppAprovacoesRouteImport.update({
+  id: '/aprovacoes',
+  path: '/aprovacoes',
   getParentRoute: () => AppRoute,
 } as any)
 const AppClientesRoute = AppClientesRouteImport.update({
@@ -120,50 +60,110 @@ const AppClientesRoute = AppClientesRouteImport.update({
   path: '/clientes',
   getParentRoute: () => AppRoute,
 } as any)
-const AppAprovacoesRoute = AppAprovacoesRouteImport.update({
-  id: '/aprovacoes',
-  path: '/aprovacoes',
+const AppConfiguracoesRoute = AppConfiguracoesRouteImport.update({
+  id: '/configuracoes',
+  path: '/configuracoes',
   getParentRoute: () => AppRoute,
 } as any)
-const AppSimulacoesIndexRoute = AppSimulacoesIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => AppSimulacoesRoute,
+const AppDashboardRoute = AppDashboardRouteImport.update({
+  id: '/dashboard',
+  path: '/dashboard',
+  getParentRoute: () => AppRoute,
 } as any)
-const AppPedidosIndexRoute = AppPedidosIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => AppPedidosRoute,
+const AppEntregasRoute = AppEntregasRouteImport.update({
+  id: '/entregas',
+  path: '/entregas',
+  getParentRoute: () => AppRoute,
 } as any)
-const AppNegociacoesIndexRoute = AppNegociacoesIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => AppNegociacoesRoute,
+const AppFinanceiroRoute = AppFinanceiroRouteImport.update({
+  id: '/financeiro',
+  path: '/financeiro',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppFretesRoute = AppFretesRouteImport.update({
+  id: '/fretes',
+  path: '/fretes',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppNegociacoesRoute = AppNegociacoesRouteImport.update({
+  id: '/negociacoes',
+  path: '/negociacoes',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppPedidosRoute = AppPedidosRouteImport.update({
+  id: '/pedidos',
+  path: '/pedidos',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppPerfilRoute = AppPerfilRouteImport.update({
+  id: '/perfil',
+  path: '/perfil',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppPoolOportunidadesRoute = AppPoolOportunidadesRouteImport.update({
+  id: '/pool-oportunidades',
+  path: '/pool-oportunidades',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppReajustesRoute = AppReajustesRouteImport.update({
+  id: '/reajustes',
+  path: '/reajustes',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppRelatoriosRoute = AppRelatoriosRouteImport.update({
+  id: '/relatorios',
+  path: '/relatorios',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSimulacoesRoute = AppSimulacoesRouteImport.update({
+  id: '/simulacoes',
+  path: '/simulacoes',
+  getParentRoute: () => AppRoute,
+} as any)
+const MotoristaTokenRoute = MotoristaTokenRouteImport.update({
+  id: '/motorista/$token',
+  path: '/motorista/$token',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const AppClientesIndexRoute = AppClientesIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => AppClientesRoute,
 } as any)
-const AppSimulacoesIdRoute = AppSimulacoesIdRouteImport.update({
+const AppClientesIdRoute = AppClientesIdRouteImport.update({
   id: '/$id',
   path: '/$id',
-  getParentRoute: () => AppSimulacoesRoute,
+  getParentRoute: () => AppClientesRoute,
 } as any)
-const AppPedidosIdRoute = AppPedidosIdRouteImport.update({
-  id: '/$id',
-  path: '/$id',
-  getParentRoute: () => AppPedidosRoute,
+const AppNegociacoesIndexRoute = AppNegociacoesIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppNegociacoesRoute,
 } as any)
 const AppNegociacoesIdRoute = AppNegociacoesIdRouteImport.update({
   id: '/$id',
   path: '/$id',
   getParentRoute: () => AppNegociacoesRoute,
 } as any)
-const AppClientesIdRoute = AppClientesIdRouteImport.update({
+const AppPedidosIndexRoute = AppPedidosIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppPedidosRoute,
+} as any)
+const AppPedidosIdRoute = AppPedidosIdRouteImport.update({
   id: '/$id',
   path: '/$id',
-  getParentRoute: () => AppClientesRoute,
+  getParentRoute: () => AppPedidosRoute,
+} as any)
+const AppSimulacoesIndexRoute = AppSimulacoesIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppSimulacoesRoute,
+} as any)
+const AppSimulacoesIdRoute = AppSimulacoesIdRouteImport.update({
+  id: '/$id',
+  path: '/$id',
+  getParentRoute: () => AppSimulacoesRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
@@ -335,11 +335,11 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/login': {
-      id: '/login'
-      path: '/login'
-      fullPath: '/login'
-      preLoaderRoute: typeof LoginRouteImport
+    '/': {
+      id: '/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_app': {
@@ -349,102 +349,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/': {
-      id: '/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/motorista/$token': {
-      id: '/motorista/$token'
-      path: '/motorista/$token'
-      fullPath: '/motorista/$token'
-      preLoaderRoute: typeof MotoristaTokenRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/_app/simulacoes': {
-      id: '/_app/simulacoes'
-      path: '/simulacoes'
-      fullPath: '/simulacoes'
-      preLoaderRoute: typeof AppSimulacoesRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/relatorios': {
-      id: '/_app/relatorios'
-      path: '/relatorios'
-      fullPath: '/relatorios'
-      preLoaderRoute: typeof AppRelatoriosRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/reajustes': {
-      id: '/_app/reajustes'
-      path: '/reajustes'
-      fullPath: '/reajustes'
-      preLoaderRoute: typeof AppReajustesRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/pool-oportunidades': {
-      id: '/_app/pool-oportunidades'
-      path: '/pool-oportunidades'
-      fullPath: '/pool-oportunidades'
-      preLoaderRoute: typeof AppPoolOportunidadesRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/perfil': {
-      id: '/_app/perfil'
-      path: '/perfil'
-      fullPath: '/perfil'
-      preLoaderRoute: typeof AppPerfilRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/pedidos': {
-      id: '/_app/pedidos'
-      path: '/pedidos'
-      fullPath: '/pedidos'
-      preLoaderRoute: typeof AppPedidosRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/negociacoes': {
-      id: '/_app/negociacoes'
-      path: '/negociacoes'
-      fullPath: '/negociacoes'
-      preLoaderRoute: typeof AppNegociacoesRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/fretes': {
-      id: '/_app/fretes'
-      path: '/fretes'
-      fullPath: '/fretes'
-      preLoaderRoute: typeof AppFretesRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/financeiro': {
-      id: '/_app/financeiro'
-      path: '/financeiro'
-      fullPath: '/financeiro'
-      preLoaderRoute: typeof AppFinanceiroRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/entregas': {
-      id: '/_app/entregas'
-      path: '/entregas'
-      fullPath: '/entregas'
-      preLoaderRoute: typeof AppEntregasRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/dashboard': {
-      id: '/_app/dashboard'
-      path: '/dashboard'
-      fullPath: '/dashboard'
-      preLoaderRoute: typeof AppDashboardRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/configuracoes': {
-      id: '/_app/configuracoes'
-      path: '/configuracoes'
-      fullPath: '/configuracoes'
-      preLoaderRoute: typeof AppConfiguracoesRouteImport
+    '/_app/aprovacoes': {
+      id: '/_app/aprovacoes'
+      path: '/aprovacoes'
+      fullPath: '/aprovacoes'
+      preLoaderRoute: typeof AppAprovacoesRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/clientes': {
@@ -454,33 +370,96 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppClientesRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/aprovacoes': {
-      id: '/_app/aprovacoes'
-      path: '/aprovacoes'
-      fullPath: '/aprovacoes'
-      preLoaderRoute: typeof AppAprovacoesRouteImport
+    '/_app/configuracoes': {
+      id: '/_app/configuracoes'
+      path: '/configuracoes'
+      fullPath: '/configuracoes'
+      preLoaderRoute: typeof AppConfiguracoesRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/simulacoes/': {
-      id: '/_app/simulacoes/'
-      path: '/'
-      fullPath: '/simulacoes/'
-      preLoaderRoute: typeof AppSimulacoesIndexRouteImport
-      parentRoute: typeof AppSimulacoesRoute
+    '/_app/dashboard': {
+      id: '/_app/dashboard'
+      path: '/dashboard'
+      fullPath: '/dashboard'
+      preLoaderRoute: typeof AppDashboardRouteImport
+      parentRoute: typeof AppRoute
     }
-    '/_app/pedidos/': {
-      id: '/_app/pedidos/'
-      path: '/'
-      fullPath: '/pedidos/'
-      preLoaderRoute: typeof AppPedidosIndexRouteImport
-      parentRoute: typeof AppPedidosRoute
+    '/_app/entregas': {
+      id: '/_app/entregas'
+      path: '/entregas'
+      fullPath: '/entregas'
+      preLoaderRoute: typeof AppEntregasRouteImport
+      parentRoute: typeof AppRoute
     }
-    '/_app/negociacoes/': {
-      id: '/_app/negociacoes/'
-      path: '/'
-      fullPath: '/negociacoes/'
-      preLoaderRoute: typeof AppNegociacoesIndexRouteImport
-      parentRoute: typeof AppNegociacoesRoute
+    '/_app/financeiro': {
+      id: '/_app/financeiro'
+      path: '/financeiro'
+      fullPath: '/financeiro'
+      preLoaderRoute: typeof AppFinanceiroRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/fretes': {
+      id: '/_app/fretes'
+      path: '/fretes'
+      fullPath: '/fretes'
+      preLoaderRoute: typeof AppFretesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/negociacoes': {
+      id: '/_app/negociacoes'
+      path: '/negociacoes'
+      fullPath: '/negociacoes'
+      preLoaderRoute: typeof AppNegociacoesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/pedidos': {
+      id: '/_app/pedidos'
+      path: '/pedidos'
+      fullPath: '/pedidos'
+      preLoaderRoute: typeof AppPedidosRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/perfil': {
+      id: '/_app/perfil'
+      path: '/perfil'
+      fullPath: '/perfil'
+      preLoaderRoute: typeof AppPerfilRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/pool-oportunidades': {
+      id: '/_app/pool-oportunidades'
+      path: '/pool-oportunidades'
+      fullPath: '/pool-oportunidades'
+      preLoaderRoute: typeof AppPoolOportunidadesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/reajustes': {
+      id: '/_app/reajustes'
+      path: '/reajustes'
+      fullPath: '/reajustes'
+      preLoaderRoute: typeof AppReajustesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/relatorios': {
+      id: '/_app/relatorios'
+      path: '/relatorios'
+      fullPath: '/relatorios'
+      preLoaderRoute: typeof AppRelatoriosRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/simulacoes': {
+      id: '/_app/simulacoes'
+      path: '/simulacoes'
+      fullPath: '/simulacoes'
+      preLoaderRoute: typeof AppSimulacoesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/motorista/$token': {
+      id: '/motorista/$token'
+      path: '/motorista/$token'
+      fullPath: '/motorista/$token'
+      preLoaderRoute: typeof MotoristaTokenRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/_app/clientes/': {
       id: '/_app/clientes/'
@@ -489,19 +468,19 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppClientesIndexRouteImport
       parentRoute: typeof AppClientesRoute
     }
-    '/_app/simulacoes/$id': {
-      id: '/_app/simulacoes/$id'
+    '/_app/clientes/$id': {
+      id: '/_app/clientes/$id'
       path: '/$id'
-      fullPath: '/simulacoes/$id'
-      preLoaderRoute: typeof AppSimulacoesIdRouteImport
-      parentRoute: typeof AppSimulacoesRoute
+      fullPath: '/clientes/$id'
+      preLoaderRoute: typeof AppClientesIdRouteImport
+      parentRoute: typeof AppClientesRoute
     }
-    '/_app/pedidos/$id': {
-      id: '/_app/pedidos/$id'
-      path: '/$id'
-      fullPath: '/pedidos/$id'
-      preLoaderRoute: typeof AppPedidosIdRouteImport
-      parentRoute: typeof AppPedidosRoute
+    '/_app/negociacoes/': {
+      id: '/_app/negociacoes/'
+      path: '/'
+      fullPath: '/negociacoes/'
+      preLoaderRoute: typeof AppNegociacoesIndexRouteImport
+      parentRoute: typeof AppNegociacoesRoute
     }
     '/_app/negociacoes/$id': {
       id: '/_app/negociacoes/$id'
@@ -510,12 +489,33 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppNegociacoesIdRouteImport
       parentRoute: typeof AppNegociacoesRoute
     }
-    '/_app/clientes/$id': {
-      id: '/_app/clientes/$id'
+    '/_app/pedidos/': {
+      id: '/_app/pedidos/'
+      path: '/'
+      fullPath: '/pedidos/'
+      preLoaderRoute: typeof AppPedidosIndexRouteImport
+      parentRoute: typeof AppPedidosRoute
+    }
+    '/_app/pedidos/$id': {
+      id: '/_app/pedidos/$id'
       path: '/$id'
-      fullPath: '/clientes/$id'
-      preLoaderRoute: typeof AppClientesIdRouteImport
-      parentRoute: typeof AppClientesRoute
+      fullPath: '/pedidos/$id'
+      preLoaderRoute: typeof AppPedidosIdRouteImport
+      parentRoute: typeof AppPedidosRoute
+    }
+    '/_app/simulacoes/': {
+      id: '/_app/simulacoes/'
+      path: '/'
+      fullPath: '/simulacoes/'
+      preLoaderRoute: typeof AppSimulacoesIndexRouteImport
+      parentRoute: typeof AppSimulacoesRoute
+    }
+    '/_app/simulacoes/$id': {
+      id: '/_app/simulacoes/$id'
+      path: '/$id'
+      fullPath: '/simulacoes/$id'
+      preLoaderRoute: typeof AppSimulacoesIdRouteImport
+      parentRoute: typeof AppSimulacoesRoute
     }
   }
 }
