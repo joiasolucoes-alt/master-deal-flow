@@ -393,6 +393,82 @@ try {
   }).expectedDeliveryDate;
   assert.equal(new Date(forecast).getDate(), 29);
 
+  // Login vencido no servidor com o relógio do PC atrasado: renova e repete uma vez.
+  const { createSessionFetch } = await load("/src/lib/sessionFetch.ts");
+  const REST = "https://x.supabase.co/rest/v1/orders";
+  const serverFetch = (calls, reject) => async (input, init) => {
+    const token = new Headers(init?.headers).get("Authorization");
+    calls.push({ token, body: init?.body, method: init?.method });
+    return token === "Bearer novo" ? new Response("[]", { status: 200 }) : reject();
+  };
+  const expired = () =>
+    new Response('{"code":"PGRST303","message":"JWT expired"}', { status: 401 });
+  const send = (fetcher, url = REST, token = "velho") =>
+    fetcher(url, { method: "POST", body: "dados", headers: { Authorization: `Bearer ${token}` } });
+  const session = (renewed) => {
+    let stored = "velho";
+    return {
+      current: async () => stored,
+      renew: async () => {
+        renewed.push(1);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return (stored = "novo");
+      },
+    };
+  };
+  {
+    const [calls, renewed] = [[], []];
+    const fetcher = createSessionFetch(session(renewed), serverFetch(calls, expired));
+    const replies = await Promise.all([send(fetcher), send(fetcher), send(fetcher)]);
+    assert.deepEqual(
+      replies.map((reply) => reply.status),
+      [200, 200, 200],
+    );
+    assert.equal(renewed.length, 1, "uma renovação atende todas as chamadas");
+    assert.equal(calls.length, 6, "cada chamada repete uma vez");
+    assert.ok(calls.every((call) => call.body === "dados" && call.method === "POST"));
+    // Resposta atrasada com o token antigo aproveita o que já foi renovado.
+    assert.equal((await send(fetcher)).status, 200);
+    assert.equal(renewed.length, 1);
+  }
+  {
+    const [calls, renewed] = [[], []];
+    const storage = () =>
+      new Response(
+        JSON.stringify({ statusCode: "403", message: '"exp" claim timestamp check failed' }),
+        { status: 400 },
+      );
+    const fetcher = createSessionFetch(session(renewed), serverFetch(calls, storage));
+    assert.equal((await send(fetcher)).status, 200, "Storage também renova");
+  }
+  for (const [status, message, url] of [
+    [401, "permission denied", REST],
+    [400, "campo inválido", REST],
+    [401, "JWT expired", "https://x.supabase.co/auth/v1/token"],
+  ]) {
+    const [calls, renewed] = [[], []];
+    const refuse = () => new Response(message, { status });
+    const fetcher = createSessionFetch(session(renewed), serverFetch(calls, refuse));
+    const reply = await send(fetcher, url);
+    assert.equal(await reply.text(), message, "a resposta original continua legível");
+    assert.equal(calls.length + renewed.length, 1, "outros erros não renovam nem repetem");
+  }
+  {
+    const calls = [];
+    const warn = console.warn;
+    console.warn = () => {};
+    const failing = {
+      current: async () => "velho",
+      renew: async () => {
+        throw new Error("sem sessão");
+      },
+    };
+    const reply = await send(createSessionFetch(failing, serverFetch(calls, expired)));
+    console.warn = warn;
+    assert.equal(reply.status, 401, "sem renovação, devolve a recusa original");
+    assert.equal(calls.length, 1);
+  }
+
   console.log("Testes das regras no código real passaram.");
 } finally {
   await server.close();

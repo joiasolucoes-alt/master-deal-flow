@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { isSupabaseProvider } from "@/lib/dataProvider";
+import { createSessionFetch } from "@/lib/sessionFetch";
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -29,13 +30,24 @@ export function getSupabaseClient() {
   }
 
   if (!client) {
-    client = createClient(supabaseUrl, supabaseAnonKey, {
+    const created: SupabaseClient = createClient(supabaseUrl, supabaseAnonKey, {
+      global: {
+        fetch: createSessionFetch({
+          current: async () => (await created.auth.getSession()).data.session?.access_token ?? null,
+          renew: async () => {
+            const { data, error } = await created.auth.refreshSession();
+            if (error) throw error;
+            return data.session?.access_token ?? null;
+          },
+        }),
+      },
       auth: {
         persistSession: true,
         autoRefreshToken: true,
         detectSessionInUrl: true,
       },
     });
+    client = created;
   }
 
   return client;
