@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { parseISO } from "date-fns";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   Bar,
@@ -1759,7 +1760,7 @@ function buildCashflow(titles: FinancialTitle[]) {
   const byMonth = new Map<string, { month: string; entradas: number; saidas: number }>();
   titles.forEach((title) => {
     if (title.status === "cancelled") return;
-    const date = new Date(title.dueDate);
+    const date = parseISO(title.dueDate);
     const month = Number.isNaN(date.getTime())
       ? "Sem data"
       : new Intl.DateTimeFormat("pt-BR", { month: "short" }).format(date).replace(".", "");

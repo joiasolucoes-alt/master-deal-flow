@@ -1,3 +1,4 @@
+import { parseISO } from "date-fns";
 import type {
   ExpenseItem,
   FinancialTitle,
@@ -37,7 +38,8 @@ export function getFinancialTitleStatus(
   if (title.paidAmount >= title.amount && title.amount > 0) return "paid";
   if (title.paidAmount > 0) return "partial";
 
-  const dueDate = new Date(title.dueDate);
+  // parseISO lê "2026-12-29" no fuso local; new Date leria em UTC, um dia antes no Brasil.
+  const dueDate = parseISO(title.dueDate);
   if (!Number.isNaN(dueDate.getTime()) && dueDate < startOfDay(now)) return "overdue";
 
   return "open";
@@ -579,7 +581,7 @@ function getExpenseDueDays(expense: ExpenseItem) {
 }
 
 function addDays(baseDate: string, days: number) {
-  const date = new Date(baseDate);
+  const date = parseISO(baseDate);
   if (Number.isNaN(date.getTime())) date.setTime(Date.now());
   date.setDate(date.getDate() + days);
   return date.toISOString();

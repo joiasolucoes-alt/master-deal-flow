@@ -307,6 +307,14 @@ try {
   await remote.queueRemoteWrite("sim:1", async () => written.push("d"));
   assert.equal(written.at(-1), "d", "falha anterior não trava a fila");
 
+  // Vencimento só com a data (como volta do banco): vence hoje ainda não é vencido.
+  const dueTitle = { amount: 100, paidAmount: 0, status: "open", dueDate: "2026-12-29" };
+  assert.equal(finance.getFinancialTitleStatus(dueTitle, new Date("2026-12-29T15:00:00")), "open");
+  assert.equal(
+    finance.getFinancialTitleStatus(dueTitle, new Date("2026-12-30T08:00:00")),
+    "overdue",
+  );
+
   console.log("Testes das regras no código real passaram.");
 } finally {
   await server.close();
