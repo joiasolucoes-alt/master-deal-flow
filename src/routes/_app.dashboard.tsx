@@ -16,12 +16,13 @@ import {
   Wallet,
   type LucideIcon,
 } from "lucide-react";
+import { BarList } from "@/components/app/bar-list";
+import { getTopClients } from "@/features/reports/reportMetrics";
 import { PageHeader } from "@/components/app/page-header";
 import { StatCard, StatGroup } from "@/components/app/stat-card";
 import { StatusBadge } from "@/components/app/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Progress } from "@/components/ui/progress";
 import { formatCurrency, formatPercent } from "@/lib/format";
 import { getSimulationTotals } from "@/lib/calculations";
 import { downloadTextFile } from "@/lib/actions";
@@ -106,16 +107,7 @@ function DashboardPage() {
   )
     .map(([name, value]) => ({ name, value }))
     .sort((a, b) => b.value - a.value);
-  const topClients = Object.entries(
-    [...visibleSimulations, ...visibleOrders].reduce<Record<string, number>>((acc, item) => {
-      const value = "totalValue" in item ? item.totalValue : getSimulationTotals(item).revenue;
-      acc[item.client] = (acc[item.client] ?? 0) + value;
-      return acc;
-    }, {}),
-  )
-    .map(([name, value]) => ({ name, value }))
-    .sort((a, b) => b.value - a.value)
-    .slice(0, 5);
+  const topClients = getTopClients(visibleSimulations, visibleOrders);
   const simulationEvolutionData = useMemo(
     () => buildSimulationEvolution(visibleSimulations),
     [visibleSimulations],
@@ -321,7 +313,9 @@ function DashboardPage() {
         <Card>
           <CardHeader>
             <CardTitle>Principais clientes</CardTitle>
-            <p className="text-[13px] text-muted-foreground">Soma de simulações e pedidos</p>
+            <p className="text-[13px] text-muted-foreground">
+              Pedidos e simulações que ainda não viraram pedido
+            </p>
           </CardHeader>
           <CardContent>
             <BarList
@@ -397,32 +391,6 @@ function DashboardPage() {
         </Card>
       </div>
     </div>
-  );
-}
-
-function BarList({
-  items,
-  format,
-  empty,
-}: {
-  items: Array<{ name: string; value: number }>;
-  format: (value: number) => string;
-  empty: string;
-}) {
-  const max = Math.max(...items.map((item) => item.value), 0);
-  if (!max) return <p className="text-sm text-muted-foreground">{empty}</p>;
-  return (
-    <ul className="space-y-4">
-      {items.map((item) => (
-        <li key={item.name} className="space-y-2">
-          <div className="flex items-center justify-between gap-3 text-sm">
-            <span className="min-w-0">{item.name}</span>
-            <span className="shrink-0 font-semibold tabular-nums">{format(item.value)}</span>
-          </div>
-          <Progress value={(item.value / max) * 100} className="h-1.5" aria-hidden="true" />
-        </li>
-      ))}
-    </ul>
   );
 }
 
