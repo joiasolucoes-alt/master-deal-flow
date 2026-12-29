@@ -518,6 +518,14 @@ try {
 
   // Relatórios: cada negócio conta uma vez e a conta do lucro fecha.
   {
+    const { formatCompactCurrency } = await load("/src/lib/format.ts");
+    for (const value of [600_000, 1_500_000]) {
+      assert.doesNotMatch(
+        formatCompactCurrency(value),
+        / /,
+        "o rótulo do gráfico não pode quebrar",
+      );
+    }
     const reports = await load("/src/features/reports/reportMetrics.ts");
     const product = (name, sale) => ({
       ...sample.products[0],

@@ -41,13 +41,14 @@ export function formatDateTime(value: string) {
   return format(parseISO(value), "dd/MM/yyyy 'às' HH:mm", { locale: ptBR });
 }
 
+// \u00a0 não quebra: sem ele o gráfico joga "mil" para a linha de baixo.
 export function formatCompactCurrency(value: number) {
   const abs = Math.abs(value);
   if (abs >= 1_000_000) {
-    return `R$ ${new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 }).format(value / 1_000_000)} mi`;
+    return `R$\u00a0${new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 }).format(value / 1_000_000)}\u00a0mi`;
   }
   if (abs >= 1_000) {
-    return `R$ ${new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 }).format(value / 1_000)} mil`;
+    return `R$\u00a0${new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 }).format(value / 1_000)}\u00a0mil`;
   }
   return formatCurrency(value);
 }
