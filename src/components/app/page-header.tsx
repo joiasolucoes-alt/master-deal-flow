@@ -19,14 +19,18 @@ export function PageHeader({
       )}
     >
       <div className="min-w-0 space-y-1">
-        <h1 className="text-2xl font-bold tracking-[-0.025em] text-foreground md:text-3xl">
+        <h1 className="text-[28px] font-bold leading-tight tracking-[-0.024em] text-foreground md:text-[32px]">
           {title}
         </h1>
         {description ? (
-          <p className="max-w-3xl text-sm text-muted-foreground">{description}</p>
+          <p className="max-w-3xl text-[15px] leading-[21px] text-muted-foreground">
+            {description}
+          </p>
         ) : null}
       </div>
-      {action ? <div className="flex flex-wrap items-center gap-2">{action}</div> : null}
+      {action ? (
+        <div className="page-actions flex flex-wrap items-center gap-2.5">{action}</div>
+      ) : null}
     </header>
   );
 }

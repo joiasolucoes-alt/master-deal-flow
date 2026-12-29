@@ -41,7 +41,7 @@ export function InsightsPanel({ insights }: { insights: NegotiationInsights }) {
                 key={highlight.key}
                 className="rounded-xl border border-border bg-background/60 p-4"
               >
-                <p className="text-xs uppercase text-muted-foreground">{highlight.label}</p>
+                <p className="text-xs text-muted-foreground">{highlight.label}</p>
                 <p className="mt-1 font-semibold text-foreground">{highlight.product}</p>
                 <p className="mt-1 text-lg font-bold text-primary">{highlight.detail}</p>
               </div>
@@ -60,7 +60,10 @@ export function InsightsPanel({ insights }: { insights: NegotiationInsights }) {
           </CardHeader>
           <CardContent className="space-y-3">
             {insights.alerts.map((alert) => (
-              <div key={alert.key} className={cn("rounded-xl border p-4", alertToneClasses[alert.tone])}>
+              <div
+                key={alert.key}
+                className={cn("rounded-xl border p-4", alertToneClasses[alert.tone])}
+              >
                 <p className="font-semibold">{alert.title}</p>
                 <p className="mt-1 text-sm opacity-90">{alert.description}</p>
               </div>

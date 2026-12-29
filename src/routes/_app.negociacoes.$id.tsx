@@ -14,14 +14,14 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DataTable, type DataColumn } from "@/components/app/data-table";
 import { PageHeader } from "@/components/app/page-header";
-import { StatCard } from "@/components/app/stat-card";
+import { StatCard, StatGroup } from "@/components/app/stat-card";
 import { StatusBadge } from "@/components/app/status-badge";
 import { Timeline } from "@/components/app/timeline";
 import { EmptyState } from "@/components/app/empty-state";
 import { InsightsPanel } from "@/components/app/insights-panel";
 import { useAppContext } from "@/features/app/app-context";
 import { useAppStore } from "@/store/useAppStore";
-import { formatCompactCurrency, formatCurrency, formatPercent } from "@/lib/format";
+import { formatCurrency, formatPercent } from "@/lib/format";
 import { belongsToUser, canViewAllFlows } from "@/lib/visibility";
 import {
   buildNegotiationInsights,
@@ -110,17 +110,17 @@ function NegotiationDetailPage() {
         </Badge>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <StatGroup>
         <StatCard
           label="Valor previsto"
-          value={formatCompactCurrency(negotiation.expectedValue)}
+          value={formatCurrency(negotiation.expectedValue)}
           delta={`${metrics?.simulationCount ?? 0} simulações`}
           icon={Target}
           tone="info"
         />
         <StatCard
           label="Receita realizada"
-          value={formatCompactCurrency(metrics?.realizedRevenue ?? 0)}
+          value={formatCurrency(metrics?.realizedRevenue ?? 0)}
           delta={`${metrics?.orderCount ?? 0} pedidos`}
           icon={TrendingUp}
           tone="success"
@@ -140,7 +140,7 @@ function NegotiationDetailPage() {
           icon={CalendarClock}
           tone="warning"
         />
-      </div>
+      </StatGroup>
 
       <Tabs defaultValue="overview" className="space-y-4">
         <TabsList>
@@ -151,7 +151,7 @@ function NegotiationDetailPage() {
         </TabsList>
 
         <TabsContent value="overview">
-          <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
             <Card className="shadow-card">
               <CardHeader>
                 <CardTitle>Resumo da negociação</CardTitle>
@@ -164,7 +164,10 @@ function NegotiationDetailPage() {
                   label="Receita simulada"
                   value={formatCurrency(metrics?.simulatedRevenue ?? 0)}
                 />
-                <Info label="Receita realizada" value={formatCurrency(metrics?.realizedRevenue ?? 0)} />
+                <Info
+                  label="Receita realizada"
+                  value={formatCurrency(metrics?.realizedRevenue ?? 0)}
+                />
                 <Info
                   label="Saldo a receber"
                   value={formatCurrency(metrics?.receivableOpenTotal ?? 0)}
@@ -181,9 +184,7 @@ function NegotiationDetailPage() {
               <CardContent className="space-y-4">
                 <p className="text-sm text-muted-foreground">{negotiation.nextAction}</p>
                 <div className="rounded-xl border border-border bg-background/60 p-4">
-                  <p className="text-xs uppercase text-muted-foreground">
-                    Previsto vs. realizado (margem)
-                  </p>
+                  <p className="text-xs text-muted-foreground">Previsto vs. realizado (margem)</p>
                   <p
                     className={`mt-1 text-lg font-semibold ${
                       (metrics?.marginDeltaPercent ?? 0) >= 0 ? "text-success" : "text-danger"
@@ -292,7 +293,7 @@ const productColumns: DataColumn<NegotiationProductBreakdown>[] = [
 function Info({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-xl border border-border bg-background/60 p-4">
-      <p className="text-xs uppercase text-muted-foreground">{label}</p>
+      <p className="text-xs text-muted-foreground">{label}</p>
       <p className="mt-1 font-semibold text-foreground">{value}</p>
     </div>
   );

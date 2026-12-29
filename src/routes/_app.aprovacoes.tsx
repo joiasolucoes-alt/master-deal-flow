@@ -4,7 +4,7 @@ import { Check, MessageSquare, RotateCcw, X } from "lucide-react";
 import { PageHeader } from "@/components/app/page-header";
 import { StatusBadge } from "@/components/app/status-badge";
 import { ViabilityBadge } from "@/components/app/viability-badge";
-import { StatCard } from "@/components/app/stat-card";
+import { StatCard, StatGroup } from "@/components/app/stat-card";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -311,7 +311,7 @@ function ApprovalsPage() {
         description="Analise propostas enviadas pelo Comercial e registre a decisão do Gestor."
       />
 
-      <div className="grid gap-4 md:grid-cols-3">
+      <StatGroup>
         <StatCard
           label="Em acompanhamento"
           value={String(approvalQueue.length)}
@@ -330,9 +330,9 @@ function ApprovalsPage() {
           icon={FileWarning}
           tone="warning"
         />
-      </div>
+      </StatGroup>
 
-      <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
         <Card className="shadow-card">
           <CardHeader>
             <CardTitle>Fila de aprovação</CardTitle>

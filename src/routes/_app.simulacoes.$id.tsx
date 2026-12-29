@@ -822,8 +822,8 @@ function SimulationDetailPage() {
       </Button>
 
       <PageHeader
-        title={draft.number}
-        description={`${draft.client} • ${draft.supplier} • ${draft.owner}`}
+        title={draft.client || "Nova simulação"}
+        description={[draft.number, draft.supplier, draft.owner].filter(Boolean).join(" · ")}
         action={
           <>
             {userCanCreate ? (
@@ -944,9 +944,8 @@ function SimulationDetailPage() {
 
       <ProgressStepper steps={STEPS} activeStep={step} onStepChange={setStep} />
 
-      {/* min-w-0: em telas menores a tabela larga rola por dentro em vez de
-          empurrar a página. A partir de lg vale a rolagem horizontal da área. */}
-      <div className="grid min-w-0 gap-6 lg:min-w-[964px] lg:grid-cols-[minmax(640px,1fr)_300px]">
+      {/* min-w-0: a tabela larga rola por dentro em vez de empurrar a página. */}
+      <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_300px]">
         <Card className="min-w-0 shadow-card">
           <CardContent className="space-y-6 p-4 sm:p-6">
             {step === 0 && (
@@ -1704,22 +1703,22 @@ function ProductsStep({
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>COD.</TableHead>
-                <TableHead>PRODUTO</TableHead>
-                <TableHead className="text-right">QTD. (CX)</TableHead>
-                <TableHead className="text-right">QTD.</TableHead>
-                <TableHead className="text-right">QTD. (UNID)</TableHead>
-                <TableHead className="text-right">VALOR (R$)</TableHead>
-                <TableHead className="text-right">CUSTO TOTAL (R$)</TableHead>
-                <TableHead className="text-right">PREÇO NF</TableHead>
+                <TableHead>Cód.</TableHead>
+                <TableHead>Produto</TableHead>
+                <TableHead className="text-right">Qtd. (cx)</TableHead>
+                <TableHead className="text-right">Qtd.</TableHead>
+                <TableHead className="text-right">Qtd. (unid)</TableHead>
+                <TableHead className="text-right">Valor (R$)</TableHead>
+                <TableHead className="text-right">Custo total (R$)</TableHead>
+                <TableHead className="text-right">Preço NF</TableHead>
                 {usesProductTax ? (
                   <TableHead className="text-right">PIS/COFINS (%)</TableHead>
                 ) : null}
-                <TableHead className="text-right">PREÇO VENDA (R$)</TableHead>
-                <TableHead className="text-right">VENDA TOTAL (R$)</TableHead>
-                <TableHead className="text-right">LUCRO BRUTO (R$)</TableHead>
-                <TableHead className="text-right">MARGEM (%)</TableHead>
-                <TableHead className="text-right">MARKP (%)</TableHead>
+                <TableHead className="text-right">Preço venda (R$)</TableHead>
+                <TableHead className="text-right">Venda total (R$)</TableHead>
+                <TableHead className="text-right">Lucro bruto (R$)</TableHead>
+                <TableHead className="text-right">Margem (%)</TableHead>
+                <TableHead className="text-right">Markup (%)</TableHead>
                 <TableHead />
               </TableRow>
             </TableHeader>
@@ -2007,8 +2006,8 @@ function PurchaseStep({
                     <TableHead>Descrição</TableHead>
                     <TableHead>NF</TableHead>
                     <TableHead>Fornecedor</TableHead>
-                    <TableHead className="text-right">VALORES (R$)</TableHead>
-                    <TableHead className="text-right">DIVISÃO (%)</TableHead>
+                    <TableHead className="text-right">Valores (R$)</TableHead>
+                    <TableHead className="text-right">Divisão (%)</TableHead>
                     <TableHead />
                   </TableRow>
                 </TableHeader>
@@ -2022,7 +2021,7 @@ function PurchaseStep({
                             updateItem(item.id, { type: v as PurchaseItem["type"] })
                           }
                         >
-                          <SelectTrigger className="w-40">
+                          <SelectTrigger className="w-36">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -2047,14 +2046,14 @@ function PurchaseStep({
                         <Input
                           value={item.supplier}
                           onChange={(e) => updateItem(item.id, { supplier: e.target.value })}
-                          className="min-w-40"
+                          className="min-w-32"
                         />
                       </TableCell>
                       <TableCell className="text-right">
                         <CurrencyInput
                           value={item.value}
                           onValueChange={(value) => updateItem(item.id, { value })}
-                          className="ml-auto w-40"
+                          className="ml-auto w-36"
                         />
                       </TableCell>
                       <TableCell className="text-right font-medium">
@@ -2178,12 +2177,12 @@ function ExpensesStep({
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>DESPESAS</TableHead>
-                <TableHead>TIPO</TableHead>
-                <TableHead>BASE</TableHead>
-                <TableHead className="text-right">VALOR</TableHead>
-                <TableHead className="text-right">TOTAL (R$)</TableHead>
-                <TableHead className="text-right">DETALHE</TableHead>
+                <TableHead>Despesa</TableHead>
+                <TableHead>Tipo</TableHead>
+                <TableHead>Base</TableHead>
+                <TableHead className="text-right">Valor</TableHead>
+                <TableHead className="text-right">Total (R$)</TableHead>
+                <TableHead className="text-right">Detalhe</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -2560,31 +2559,23 @@ function ResultStep({
         description="Confira os mesmos indicadores principais da planilha antes de aprovar."
       />
 
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-6">
-        <SummaryTile label="VENDA TOTAL (R$)" value={formatCurrency(totals.revenue)} tone="info" />
+      <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
+        <SummaryTile label="Venda total" value={formatCurrency(totals.revenue)} />
+        <SummaryTile label="Custo total" value={formatCurrency(totals.merchandiseCost)} />
+        <SummaryTile label="Despesas" value={formatCurrency(totals.expenses)} />
         <SummaryTile
-          label="CUSTO TOTAL (R$)"
-          value={formatCurrency(totals.merchandiseCost)}
-          tone="warning"
-        />
-        <SummaryTile label="DESPESAS (R$)" value={formatCurrency(totals.expenses)} tone="warning" />
-        <SummaryTile
-          label="LUCRO LIQUIDO (R$)"
+          label="Lucro líquido"
           value={formatCurrency(totals.netProfit)}
           tone={totals.netProfit > 0 ? "success" : "danger"}
         />
-        <SummaryTile
-          label="MARGEM (%)"
-          value={formatPercent(totals.grossMarginPercent, 2)}
-          tone="info"
-        />
-        <SummaryTile label="MARKP (%)" value={formatPercent(totals.markupPercent, 2)} tone="info" />
+        <SummaryTile label="Margem" value={formatPercent(totals.grossMarginPercent, 2)} />
+        <SummaryTile label="Markup" value={formatPercent(totals.markupPercent, 2)} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle>DESPESAS</CardTitle>
+            <CardTitle>Despesas</CardTitle>
           </CardHeader>
           <CardContent className="h-64">
             <ResponsiveContainer width="100%" height="100%">
@@ -2664,7 +2655,7 @@ function ResultStep({
                     color: "var(--color-card-foreground)",
                   }}
                 />
-                <Bar dataKey="margin" radius={[8, 8, 0, 0]} fill="var(--color-primary)" />
+                <Bar dataKey="margin" radius={[8, 8, 0, 0]} fill="var(--color-chart-1)" />
               </BarChart>
             </ResponsiveContainer>
           </CardContent>
@@ -2810,80 +2801,86 @@ function SummarySidebar({
     percent: totals.revenue > 0 ? (getExpenseTotal(item, expenseBases) / totals.revenue) * 100 : 0,
   }));
   const expensePercentTotal = expenseBreakdown.reduce((sum, item) => sum + item.percent, 0);
+  const marginTone =
+    totals.marginPercent >= MINIMUM_MARGIN_TARGET
+      ? "success"
+      : totals.marginPercent >= ATTENTION_MARGIN_TARGET
+        ? "warning"
+        : "danger";
+  const advice = {
+    Viável: "Margem dentro do alvo. Pronta para aprovação.",
+    Atenção: "Margem em zona de alerta. Avalie redução de custos.",
+    Inviável: "Reveja preços ou negocie custos antes de prosseguir.",
+    Pendente: "Adicione produtos para calcular a viabilidade.",
+  }[totals.viability];
+
   return (
-    <aside className="space-y-4">
-      <Card className="shadow-card">
-        <CardHeader>
-          <CardTitle>Resumo da planilha</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3 text-sm">
-          {totals.discountAmount > 0 ? (
-            <Row label="DESCONTO (R$)" value={formatCurrency(-totals.discountAmount)} />
-          ) : null}
-          <Row label="VENDA TOTAL (R$)" value={formatCurrency(totals.revenue)} />
-          <Row label="NF TOTAL (R$)" value={formatCurrency(totals.purchaseTotal)} />
-          <Row label="CUSTO TOTAL (R$)" value={formatCurrency(totals.merchandiseCost)} />
-          <Row label="DESPESAS (R$)" value={formatCurrency(totals.expenses)} />
-          <Row label="LUCRO BRUTO (R$)" value={formatCurrency(totals.grossProfit)} />
-          <Row label="LUCRO LIQUIDO (R$)" value={formatCurrency(totals.netProfit)} bold />
-          <Row label="MARGEM (%)" value={formatPercent(totals.grossMarginPercent, 2)} />
-          <Row label="MARKP (%)" value={formatPercent(totals.markupPercent, 2)} />
-          <Row
-            label="MARGEM LIQUIDA (%)"
-            value={formatPercent(totals.marginPercent, 2)}
-            tone={
-              totals.marginPercent >= MINIMUM_MARGIN_TARGET
-                ? "success"
-                : totals.marginPercent >= ATTENTION_MARGIN_TARGET
-                  ? "warning"
-                  : "danger"
-            }
-            bold
-          />
-        </CardContent>
-      </Card>
-      <Card className="shadow-card">
-        <CardHeader>
-          <CardTitle>Despesas</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-2 text-sm">
-          {expenseBreakdown.length === 0 ? (
-            <p className="text-muted-foreground">Sem despesas registradas.</p>
-          ) : (
-            expenseBreakdown.map((item) => (
-              <div key={item.name} className="grid grid-cols-[1fr_auto_auto] items-center gap-3">
-                <span>{item.name}</span>
-                <span className="font-medium">{formatPrecisePercent(item.percent)}</span>
-                <span className="font-medium">{formatCurrency(item.value)}</span>
-              </div>
-            ))
-          )}
-          {expenseBreakdown.length > 0 && (
-            <div className="grid grid-cols-[1fr_auto_auto] items-center gap-3 border-t border-border pt-2 font-semibold">
-              <span>TOTAL</span>
-              <span>{formatPrecisePercent(expensePercentTotal)}</span>
-              <span>{formatCurrency(totals.expenses)}</span>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-      <Card className="border-primary/30 bg-primary-soft/50 shadow-card">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-primary">
-            <TrendingUp className="h-4 w-4" /> Recomendação
+    <aside className="xl:sticky xl:top-20">
+      <Card>
+        <CardHeader className="pb-4">
+          <CardTitle className="text-[13px] font-normal tracking-normal text-muted-foreground">
+            Lucro previsto
           </CardTitle>
+          <p
+            data-metric
+            className={`text-[28px] font-bold leading-9 tracking-[-0.024em] ${totals.netProfit < 0 ? "text-danger" : ""}`}
+          >
+            {formatCurrency(totals.netProfit)}
+          </p>
+          <p className="text-sm text-muted-foreground">
+            Margem líquida{" "}
+            <strong className={marginToneClass[marginTone]}>
+              {formatPercent(totals.marginPercent, 2)}
+            </strong>
+          </p>
+          <p className="pt-1 text-[13px] text-muted-foreground">{advice}</p>
         </CardHeader>
-        <CardContent className="text-sm text-foreground">
-          {totals.viability === "Viável" && "Margem dentro do alvo. Pronta para aprovação."}
-          {totals.viability === "Atenção" && "Margem em zona de alerta. Avalie redução de custos."}
-          {totals.viability === "Inviável" &&
-            "Reveja preços ou negocie custos antes de prosseguir."}
-          {totals.viability === "Pendente" && "Adicione produtos para calcular a viabilidade."}
+        <CardContent className="space-y-2.5 text-sm">
+          <Row label="Venda total" value={formatCurrency(totals.revenue)} />
+          {totals.discountAmount > 0 ? (
+            <Row label="Desconto" value={formatCurrency(-totals.discountAmount)} />
+          ) : null}
+          <Row label="NF total" value={formatCurrency(totals.purchaseTotal)} />
+          <Row label="Custo total" value={formatCurrency(totals.merchandiseCost)} />
+          <Row label="Lucro bruto" value={formatCurrency(totals.grossProfit)} />
+          <Row label="Margem" value={formatPercent(totals.grossMarginPercent, 2)} />
+          <Row label="Markup" value={formatPercent(totals.markupPercent, 2)} />
+          <div className="space-y-2.5 border-t border-border pt-4">
+            <p className="font-semibold">Despesas</p>
+            {expenseBreakdown.length === 0 ? (
+              <p className="text-muted-foreground">Sem despesas registradas.</p>
+            ) : (
+              expenseBreakdown.map((item, index) => (
+                <Row
+                  key={`${item.name}-${index}`}
+                  label={item.name}
+                  detail={formatPrecisePercent(item.percent)}
+                  value={formatCurrency(item.value)}
+                />
+              ))
+            )}
+          </div>
+          {expenseBreakdown.length > 0 ? (
+            <div className="border-t border-border pt-3">
+              <Row
+                label="Total"
+                detail={formatPrecisePercent(expensePercentTotal)}
+                value={formatCurrency(totals.expenses)}
+                bold
+              />
+            </div>
+          ) : null}
         </CardContent>
       </Card>
     </aside>
   );
 }
+
+const marginToneClass = {
+  success: "text-success",
+  warning: "text-warning",
+  danger: "text-danger",
+} as const;
 
 function formatInstallmentDays(days: number[]) {
   if (days.length === 0) return "";
@@ -2912,26 +2909,21 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 function Row({
   label,
   value,
+  detail,
   bold,
-  tone,
 }: {
   label: string;
   value: string;
+  detail?: string;
   bold?: boolean;
-  tone?: "success" | "warning" | "danger";
 }) {
-  const toneCls =
-    tone === "success"
-      ? "text-success"
-      : tone === "warning"
-        ? "text-warning"
-        : tone === "danger"
-          ? "text-danger"
-          : "text-foreground";
   return (
-    <div className="flex items-center justify-between">
-      <span className="text-muted-foreground">{label}</span>
-      <span className={`${bold ? "font-semibold" : ""} ${toneCls}`}>{value}</span>
+    <div className={`flex items-baseline justify-between gap-3 ${bold ? "font-semibold" : ""}`}>
+      <span className={bold ? undefined : "text-muted-foreground"}>
+        {label}
+        {detail ? <span className="ml-1.5 text-xs text-muted-foreground">{detail}</span> : null}
+      </span>
+      <span className="shrink-0 font-semibold tabular-nums">{value}</span>
     </div>
   );
 }
@@ -2943,19 +2935,16 @@ function SummaryTile({
 }: {
   label: string;
   value: string;
-  tone: "success" | "warning" | "danger" | "info";
+  tone?: "success" | "danger";
 }) {
-  const cls = {
-    success: "bg-success-soft text-success",
-    warning: "bg-warning-soft text-warning",
-    danger: "bg-danger-soft text-danger",
-    info: "bg-info-soft text-info",
-  }[tone];
+  const valueClass =
+    tone === "success" ? "text-success" : tone === "danger" ? "text-danger" : "text-foreground";
   return (
-    <div className={`rounded-2xl p-4 ${cls}`}>
-      <p className="text-sm opacity-80">{label}</p>
-      <p className="mt-1 text-2xl font-semibold">{value}</p>
-      <CheckCircle2 className="mt-2 h-4 w-4 opacity-60" />
+    <div className="rounded-2xl bg-muted px-4 py-3.5">
+      <p className="text-[13px] text-muted-foreground">{label}</p>
+      <p data-metric className={`mt-0.5 text-xl font-bold tracking-[-0.018em] ${valueClass}`}>
+        {value}
+      </p>
     </div>
   );
 }

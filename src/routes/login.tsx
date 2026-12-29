@@ -35,8 +35,7 @@ function LoginPage() {
 
   return (
     <div className="grid min-h-dvh bg-background lg:grid-cols-2">
-      <aside className="sidebar-surface relative hidden overflow-hidden border-r border-sidebar-border p-12 text-sidebar-foreground lg:flex lg:flex-col lg:justify-between">
-        <div className="pointer-events-none absolute inset-0 opacity-[0.07] [background-image:linear-gradient(var(--sidebar-foreground)_1px,transparent_1px),linear-gradient(90deg,var(--sidebar-foreground)_1px,transparent_1px)] [background-size:48px_48px]" />
+      <aside className="sidebar-surface relative hidden overflow-hidden p-12 text-sidebar-foreground lg:flex lg:flex-col lg:justify-between">
         <div className="flex items-center gap-3">
           <div className="h-12 w-10 overflow-hidden rounded-md">
             <img
@@ -47,37 +46,29 @@ function LoginPage() {
           </div>
           <div>
             <p className="font-display text-2xl font-bold leading-none">Master Flow</p>
-            <p className="mt-1 text-[11px] font-medium uppercase tracking-[0.18em] text-sidebar-foreground/55">
-              Gestão comercial
-            </p>
+            <p className="mt-1 text-[13px] text-muted-foreground">Gestão comercial</p>
           </div>
         </div>
         <div className="relative max-w-xl space-y-8">
           <div className="space-y-3">
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">
-              Controle de ponta a ponta
-            </p>
-            <h2 className="text-4xl font-bold leading-tight">
+            <h2 className="text-[42px] font-bold leading-[1.08] tracking-[-0.028em]">
               Decisões comerciais com mais clareza e velocidade.
             </h2>
-            <p className="max-w-lg text-base leading-relaxed text-sidebar-foreground/65">
+            <p className="max-w-lg text-base leading-relaxed text-muted-foreground">
               Centralize simulações, aprovações, pedidos e entregas em um fluxo operacional único.
             </p>
           </div>
           <div className="grid grid-cols-3 gap-3">
             {loginHighlights.map((item) => (
-              <div
-                key={item.label}
-                className="rounded-lg border border-sidebar-border bg-sidebar-elevated/80 p-4"
-              >
+              <div key={item.label} className="rounded-[20px] bg-card p-4 shadow-card">
                 <item.icon className="mb-6 h-5 w-5 text-primary" />
                 <p className="text-sm font-semibold">{item.label}</p>
-                <p className="mt-1 text-xs text-sidebar-foreground/50">{item.text}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{item.text}</p>
               </div>
             ))}
           </div>
         </div>
-        <div className="relative flex items-center gap-3 text-sm text-sidebar-foreground/60">
+        <div className="relative flex items-center gap-3 text-sm text-muted-foreground">
           <ShieldCheck className="h-5 w-5 text-primary" />
           Plataforma interna Master Distribuidora e Logística
         </div>
@@ -108,11 +99,11 @@ function LoginPage() {
               setIsSubmitting(false);
             }
           }}
-          className="w-full max-w-md space-y-6 rounded-xl border border-border bg-card p-7 shadow-elevated sm:p-9"
+          className="w-full max-w-md space-y-6 rounded-[24px] bg-card p-7 shadow-card sm:p-9"
         >
           <div className="space-y-2 text-center lg:text-left">
             <h1 className="text-3xl font-bold tracking-[-0.03em] text-foreground">
-              Bem-vindo MasterFlow
+              Bem-vindo ao Master Flow
             </h1>
             <p className="text-sm text-muted-foreground">
               {mode === "login"
@@ -121,13 +112,13 @@ function LoginPage() {
             </p>
           </div>
 
-          <div className="grid grid-cols-2 rounded-lg border border-border bg-muted/20 p-1">
+          <div className="grid grid-cols-2 rounded-full bg-muted p-[3px]">
             <button
               type="button"
               onClick={() => setMode("login")}
-              className={`rounded-md px-4 py-2 text-sm font-semibold transition ${
+              className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
                 mode === "login"
-                  ? "bg-primary text-primary-foreground shadow-sm"
+                  ? "bg-card text-foreground shadow-[0_1px_3px_rgb(0_0_0/14%)] dark:bg-accent"
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
@@ -136,9 +127,9 @@ function LoginPage() {
             <button
               type="button"
               onClick={() => setMode("signup")}
-              className={`rounded-md px-4 py-2 text-sm font-semibold transition ${
+              className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
                 mode === "signup"
-                  ? "bg-primary text-primary-foreground shadow-sm"
+                  ? "bg-card text-foreground shadow-[0_1px_3px_rgb(0_0_0/14%)] dark:bg-accent"
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >

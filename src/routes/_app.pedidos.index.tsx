@@ -5,7 +5,7 @@ import { PageHeader } from "@/components/app/page-header";
 import { FilterBar } from "@/components/app/filter-bar";
 import { DataTable, type DataColumn } from "@/components/app/data-table";
 import { StatusBadge, getStatusTone } from "@/components/app/status-badge";
-import { StatCard } from "@/components/app/stat-card";
+import { StatCard, StatGroup } from "@/components/app/stat-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -133,7 +133,7 @@ function OrdersPage() {
         description="Pedidos gerados a partir das simulações aprovadas e seu status logístico."
       />
 
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <StatGroup>
         <StatCard label="Pedidos ativos" value={String(summary.total)} icon={Boxes} tone="info" />
         <StatCard
           label="Aguardando frete"
@@ -148,7 +148,7 @@ function OrdersPage() {
           icon={PackageCheck}
           tone="success"
         />
-      </div>
+      </StatGroup>
 
       <FilterBar
         onClear={() => {
