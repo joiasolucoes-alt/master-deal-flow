@@ -10,7 +10,7 @@ import {
   ShieldAlert,
   Truck,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -22,6 +22,7 @@ import {
   DRIVER_EVENT_FLOW,
   DRIVER_OCCURRENCE_TYPES,
   authenticateDriverLink,
+  fetchDriverTrip,
   getNextDriverEvent,
   registerDriverEvent,
   registerDriverOccurrence,
@@ -107,6 +108,38 @@ function DriverTrackingPage() {
     trip?.status === "delivery_refused" ||
     trip?.status === "returning" ||
     trip?.status === "returned";
+
+  // A decisão do Frete (nova tentativa, retorno) precisa chegar aqui sem o motorista
+  // recarregar a página, o que exigiria digitar o PIN de novo.
+  const latestTrip = useRef(trip);
+  latestTrip.current = trip;
+  const busy = useRef(false);
+  busy.current = submitting || occurrenceSubmitting;
+  const following = Boolean(trip) && !completed;
+
+  useEffect(() => {
+    if (!following) return;
+    let active = true;
+    const refresh = async () => {
+      if (document.visibilityState !== "visible" || busy.current) return;
+      const before = latestTrip.current;
+      try {
+        const updated = await fetchDriverTrip(token, pin.trim());
+        // Uma etapa enviada durante a consulta é mais nova que esta resposta.
+        if (active && updated && !busy.current && latestTrip.current === before) setTrip(updated);
+      } catch {
+        // Sem conexão agora: a próxima consulta tenta de novo.
+      }
+    };
+    const intervalId = window.setInterval(() => void refresh(), 15000);
+    const onVisible = () => void refresh();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [following, token, pin]);
 
   useEffect(() => {
     return () => {
