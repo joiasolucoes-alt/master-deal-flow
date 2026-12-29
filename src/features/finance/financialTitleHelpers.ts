@@ -675,3 +675,28 @@ export function buildFreightPayableTitle(
   };
   return { ...title, status: getFinancialTitleStatus(title, now) };
 }
+
+/** Nome da conta a pagar, tirado do final do número do título (depois de "PAG-"). */
+export function getPayableTypeLabel(title: Pick<FinancialTitle, "titleNumber">): string {
+  const suffix = title.titleNumber.split("PAG-")[1]?.toUpperCase() ?? "";
+  const map: Record<string, string> = {
+    MERC: "Mercadoria",
+    FRETE: "Frete",
+    COMISSAO: "Comissão",
+    "CUSTO-NF": "Custo NF",
+    "CUSTO-FISCAL": "Custo fiscal",
+    FINANCEIRO: "Financeiro",
+    SEGURO: "Seguro",
+    STRINT: "STRINT",
+    "PIS-E-COFINS": "PIS/COFINS",
+    IMPOSTOS: "Impostos",
+    COMPLEMENTO: "Complemento",
+    "CHAPA-DESCARGA": "Chapa/Descarga",
+    OUTROS: "Outros",
+    PALLETS: "Pallets",
+    TRIBUTOS: "Tributos",
+  };
+  if (map[suffix]) return map[suffix];
+  if (suffix.startsWith("MERC")) return "Mercadoria";
+  return "Conta a pagar";
+}

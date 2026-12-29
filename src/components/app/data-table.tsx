@@ -36,7 +36,7 @@ export function DataTable<T>({
   }
 
   return (
-    <div className="overflow-x-auto [&_td:first-child]:whitespace-nowrap rounded-[20px] bg-card px-3 py-2 shadow-card group-data-[slot=card]/card:rounded-none group-data-[slot=card]/card:p-0 group-data-[slot=card]/card:shadow-none">
+    <div className="overflow-x-auto [&_td.text-right]:whitespace-nowrap [&_td:first-child]:whitespace-nowrap rounded-[20px] bg-card px-3 py-2 shadow-card group-data-[slot=card]/card:rounded-none group-data-[slot=card]/card:p-0 group-data-[slot=card]/card:shadow-none">
       <Table>
         <TableHeader>
           <TableRow>

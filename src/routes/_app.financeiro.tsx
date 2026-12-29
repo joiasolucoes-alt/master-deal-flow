@@ -23,6 +23,7 @@ import {
   ReceiptText,
   Wallet,
 } from "lucide-react";
+import { DetailDialog } from "@/components/app/detail-dialog";
 import { PageHeader } from "@/components/app/page-header";
 import { StatCard, StatGroup } from "@/components/app/stat-card";
 import { DataTable, type DataColumn } from "@/components/app/data-table";
@@ -45,6 +46,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAppContext } from "@/features/app/app-context";
 import type { FinancialTitle, Order, Simulation } from "@/data/types";
 import {
+  getPayableTypeLabel,
   calculateBillingProgress,
   areSimulationPayablesPaidWithProof,
   createPreOrderPayableTitlesFromSimulation,
@@ -230,17 +232,11 @@ function FinancialPage() {
     [visibleOrders, visiblePayables],
   );
   const selectedReceivableOrderRow = useMemo(
-    () =>
-      receivableOrderRows.find((row) => row.order.id === selectedReceivableOrderId) ??
-      receivableOrderRows[0] ??
-      null,
+    () => receivableOrderRows.find((row) => row.order.id === selectedReceivableOrderId) ?? null,
     [receivableOrderRows, selectedReceivableOrderId],
   );
   const selectedPayableOrderRow = useMemo(
-    () =>
-      payableOrderRows.find((row) => row.order.id === selectedPayableOrderId) ??
-      payableOrderRows[0] ??
-      null,
+    () => payableOrderRows.find((row) => row.order.id === selectedPayableOrderId) ?? null,
     [payableOrderRows, selectedPayableOrderId],
   );
 
@@ -783,7 +779,7 @@ function FinancialPage() {
         <CardContent className="h-72">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={cashflow} margin={{ left: 8, right: 12, top: 12, bottom: 4 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" vertical={false} />
+              <CartesianGrid stroke="var(--color-border)" vertical={false} />
               <XAxis
                 dataKey="month"
                 stroke="var(--color-muted-foreground)"
@@ -821,14 +817,16 @@ function FinancialPage() {
               <Bar
                 dataKey="entradas"
                 name="Entradas"
-                radius={[8, 8, 0, 0]}
+                radius={[4, 4, 0, 0]}
+                maxBarSize={40}
                 fill="var(--color-chart-1)"
                 animationDuration={800}
               />
               <Bar
                 dataKey="saidas"
                 name="Saídas"
-                radius={[8, 8, 0, 0]}
+                radius={[4, 4, 0, 0]}
+                maxBarSize={40}
                 fill="var(--color-chart-2)"
                 animationDuration={800}
               />
@@ -1325,32 +1323,6 @@ function buildNegotiationPaymentColumns(
   ];
 }
 
-// Deriva um rótulo de "tipo" do lançamento a partir do número do título (sufixo
-// após "PAG-") para exibir no modal "Fazer pagamento".
-function getPayableTypeLabel(title: FinancialTitle): string {
-  const suffix = title.titleNumber.split("PAG-")[1]?.toUpperCase() ?? "";
-  const map: Record<string, string> = {
-    MERC: "Mercadoria",
-    FRETE: "Frete",
-    COMISSAO: "Comissão",
-    "CUSTO-NF": "Custo NF",
-    "CUSTO-FISCAL": "Custo fiscal",
-    FINANCEIRO: "Financeiro",
-    SEGURO: "Seguro",
-    STRINT: "STRINT",
-    "PIS-E-COFINS": "PIS/COFINS",
-    IMPOSTOS: "Impostos",
-    COMPLEMENTO: "Complemento",
-    "CHAPA-DESCARGA": "Chapa/Descarga",
-    OUTROS: "Outros",
-    PALLETS: "Pallets",
-    TRIBUTOS: "Tributos",
-  };
-  if (map[suffix]) return map[suffix];
-  if (suffix.startsWith("MERC")) return "Mercadoria";
-  return "Conta a pagar";
-}
-
 function buildNegotiationPaymentRow(
   simulation: Simulation,
   allPayables: FinancialTitle[],
@@ -1457,7 +1429,7 @@ function buildBillingOrderColumns(
   ];
 }
 
-/** Pedidos à esquerda e, ao lado, as contas do pedido escolhido. */
+/** Lista de pedidos; as contas do pedido escolhido abrem numa janela centralizada. */
 function OrderTitles({
   rows,
   columns,
@@ -1472,106 +1444,142 @@ function OrderTitles({
   rows: FinancialOrderRow[];
   columns: DataColumn<FinancialOrderRow>[];
   selected: FinancialOrderRow | null;
-  onSelect: (orderId: string) => void;
+  onSelect: (orderId: string | null) => void;
   paidLabel: string;
   canManage: boolean;
   onRegisterPayment: (title: FinancialTitle) => void;
   onOpenProof: (title: FinancialTitle) => void;
   emptyDescription: string;
 }) {
-  if (!selected) {
+  if (!rows.length) {
     return <EmptyState title="Sem pedidos" description={emptyDescription} />;
   }
   const remaining = rows.reduce((sum, row) => sum + row.remainingAmount, 0);
 
   return (
-    <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
-      <Card className="min-w-0">
-        <CardContent className="p-4">
-          <DataTable
-            columns={columns}
-            data={rows}
-            onRowClick={(row) => onSelect(row.order.id)}
-            isRowSelected={(row) => row.order.id === selected.order.id}
-            emptyTitle="Sem pedidos"
-            emptyDescription={emptyDescription}
-          />
-          <p className="mt-3 flex flex-wrap justify-between gap-2 border-t border-border px-3 pt-4 text-sm text-muted-foreground">
-            <span>
-              {rows.length} {rows.length === 1 ? "pedido" : "pedidos"}
-            </span>
-            <span>
-              Saldo <strong className="text-foreground">{formatCurrency(remaining)}</strong>
-            </span>
-          </p>
-        </CardContent>
-      </Card>
+    <Card className="min-w-0">
+      <CardContent className="p-4">
+        <DataTable
+          columns={columns}
+          data={rows}
+          onRowClick={(row) => onSelect(row.order.id)}
+          emptyTitle="Sem pedidos"
+          emptyDescription={emptyDescription}
+        />
+        <p className="mt-3 flex flex-wrap justify-between gap-2 border-t border-border px-3 pt-4 text-sm text-muted-foreground">
+          <span>
+            {rows.length} {rows.length === 1 ? "pedido" : "pedidos"}
+          </span>
+          <span>
+            Saldo <strong className="text-foreground">{formatCurrency(remaining)}</strong>
+          </span>
+        </p>
+      </CardContent>
 
-      <Card className="xl:sticky xl:top-20">
-        <CardHeader className="pb-2">
-          <CardTitle>{selected.order.number}</CardTitle>
-          <p className="text-[13px] text-muted-foreground">
-            {selected.order.client} · {selected.order.owner}
-          </p>
-        </CardHeader>
-        <CardContent className="divide-y divide-border">
-          {selected.titles.map((title) => {
-            const closed = title.status === "paid" || title.status === "cancelled";
-            return (
-              <div key={title.id} className="space-y-2.5 py-4 last:pb-0">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-[15px] font-semibold leading-5">
-                      {title.type === "payable" ? getPayableTypeLabel(title) : title.titleNumber}
-                    </p>
-                    <p className="break-words text-[13px] text-muted-foreground">
-                      {title.type === "payable" ? `${title.titleNumber} · ` : ""}
-                      {title.client}
-                    </p>
-                    <p className="text-[13px] text-muted-foreground">
-                      Vence em {formatDate(title.dueDate)}
-                    </p>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <p className="text-[15px] font-semibold tabular-nums leading-5">
-                      {formatCurrency(title.amount)}
-                    </p>
-                    {title.paidAmount > 0 && title.status !== "paid" ? (
-                      <p className="text-[13px] tabular-nums text-muted-foreground">
-                        {paidLabel} {formatCurrency(title.paidAmount)}
-                        <br />
-                        Falta {formatCurrency(getRemainingAmount(title))}
-                      </p>
-                    ) : null}
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <StatusBadge status={getStatusLabel(title.status)} />
-                  <span className="ml-auto flex gap-2">
-                    {hasPaymentProof(title) ? (
-                      <Button size="sm" variant="ghost" onClick={() => onOpenProof(title)}>
-                        <Paperclip />
-                        Comprovante
-                      </Button>
-                    ) : null}
-                    {closed ? null : (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={!canManage}
-                        onClick={() => onRegisterPayment(title)}
-                      >
-                        Dar baixa
-                      </Button>
-                    )}
-                  </span>
-                </div>
+      {selected ? (
+        <DetailDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) onSelect(null);
+          }}
+          title={selected.order.number}
+          description={`${selected.order.client} · ${selected.order.owner}`}
+          className="max-w-4xl"
+        >
+          <dl className="grid grid-cols-2 gap-x-5 gap-y-4 rounded-[18px] bg-muted p-5 sm:grid-cols-3">
+            {[
+              { label: "Valor previsto", value: selected.amount },
+              { label: paidLabel, value: selected.paidAmount },
+              { label: "Saldo", value: selected.remainingAmount },
+            ].map((item) => (
+              <div key={item.label}>
+                <dt className="text-[13px] text-muted-foreground">{item.label}</dt>
+                <dd className="mt-0.5 text-lg font-bold tabular-nums tracking-[-0.015em] sm:text-xl">
+                  {formatCurrency(item.value)}
+                </dd>
               </div>
-            );
-          })}
-        </CardContent>
-      </Card>
-    </div>
+            ))}
+          </dl>
+          <ul className="mt-3 divide-y divide-border">
+            {selected.titles.map((title) => (
+              <OrderTitleRow
+                key={title.id}
+                title={title}
+                paidLabel={paidLabel}
+                canManage={canManage}
+                onRegisterPayment={onRegisterPayment}
+                onOpenProof={onOpenProof}
+              />
+            ))}
+          </ul>
+        </DetailDialog>
+      ) : null}
+    </Card>
+  );
+}
+
+function OrderTitleRow({
+  title,
+  paidLabel,
+  canManage,
+  onRegisterPayment,
+  onOpenProof,
+}: {
+  title: FinancialTitle;
+  paidLabel: string;
+  canManage: boolean;
+  onRegisterPayment: (title: FinancialTitle) => void;
+  onOpenProof: (title: FinancialTitle) => void;
+}) {
+  const isPayable = title.type === "payable";
+  const closed = title.status === "paid" || title.status === "cancelled";
+  return (
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-2.5 py-3.5 sm:grid-cols-[minmax(0,1fr)_9rem_6rem_9rem]">
+      <div className="min-w-0">
+        <p className="text-[15px] font-semibold leading-5">
+          {isPayable ? getPayableTypeLabel(title) : title.titleNumber}
+        </p>
+        <p className="break-words text-[13px] text-muted-foreground">
+          {title.client} · vence em {formatDate(title.dueDate)}
+        </p>
+        {isPayable ? (
+          <p className="break-words text-xs text-muted-foreground">{title.titleNumber}</p>
+        ) : null}
+      </div>
+      <div className="text-right">
+        <p className="text-[15px] font-semibold tabular-nums leading-5">
+          {formatCurrency(title.amount)}
+        </p>
+        {title.paidAmount > 0 && title.status !== "paid" ? (
+          <p className="text-[13px] tabular-nums text-muted-foreground">
+            {paidLabel} {formatCurrency(title.paidAmount)}
+            <br />
+            Falta {formatCurrency(getRemainingAmount(title))}
+          </p>
+        ) : null}
+      </div>
+      <div>
+        <StatusBadge status={getStatusLabel(title.status)} />
+      </div>
+      <div className="flex flex-wrap justify-end gap-2">
+        {hasPaymentProof(title) ? (
+          <Button size="sm" variant="ghost" onClick={() => onOpenProof(title)}>
+            <Paperclip />
+            Comprovante
+          </Button>
+        ) : null}
+        {closed ? null : (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!canManage}
+            onClick={() => onRegisterPayment(title)}
+          >
+            Dar baixa
+          </Button>
+        )}
+      </div>
+    </li>
   );
 }
 

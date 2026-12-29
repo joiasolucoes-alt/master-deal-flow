@@ -516,6 +516,80 @@ try {
     assert.equal(freight.getFreightStepsDone("delivered", true), 4);
   }
 
+  // Relatórios: cada negócio conta uma vez e a conta do lucro fecha.
+  {
+    const reports = await load("/src/features/reports/reportMetrics.ts");
+    const product = (name, sale) => ({
+      ...sample.products[0],
+      id: name,
+      product: name,
+      boxes: 1,
+      unitsPerBox: 1,
+      quantityTotal: 1,
+      saleUnit: sale,
+      saleTotal: sale,
+    });
+    const simulation = (id, owner, createdAt) => ({
+      ...sample,
+      id,
+      owner,
+      createdAt,
+      client: "Cliente A",
+      financial: { ...sample.financial, discountPercent: 0 },
+      products: [product("Arroz", 300), product("Café", 100)],
+    });
+    const simulations = [
+      simulation("r1", "Ana", "2026-12-05T12:00:00.000Z"),
+      simulation("r2", "Ana", "2026-10-05T12:00:00.000Z"),
+    ];
+    const orders = [
+      { id: "o1", simulationId: "r1", client: "Cliente A", owner: "Ana", totalValue: 200 },
+    ];
+    assert.deepEqual(reports.getTopClients(simulations, orders), [
+      { name: "Cliente A", value: 600 },
+    ]);
+    assert.deepEqual(reports.getProductMix(simulations, orders), [
+      { name: "Arroz", value: 150 },
+      { name: "Café", value: 50 },
+    ]);
+    assert.deepEqual(reports.getOwnerPerformance(simulations, orders), [
+      { owner: "Ana", simulations: 2, converted: 1, conversionPercent: 50, orderTotal: 200 },
+    ]);
+    const months = reports.getMonthlyRevenue(simulations, new Date(2026, 11, 29), 3);
+    assert.deepEqual(
+      months.map((item) => [item.month, item.value]),
+      [
+        ["out/26", 400],
+        ["nov/26", 0],
+        ["dez/26", 400],
+      ],
+    );
+    const bridge = reports.getProfitBridge({
+      realizedRevenueTotal: 100,
+      costPaidTotal: 130,
+      commissionTotal: 2.5,
+    });
+    assert.deepEqual(
+      bridge.map((step) => step.amount),
+      [100, -130, -2.5, -32.5],
+    );
+    const csv = reports.buildResultsCsv(
+      [{ orderNumber: "PED-1", client: '=A"B', owner: "", unit: "", status: "" }].map((row) => ({
+        ...row,
+        orderTotal: 1234.5,
+        realizedRevenueTotal: 0,
+        costPaidTotal: 0,
+        freightContractedTotal: 0,
+        commissionTotal: 0,
+        realizedProfit: 0,
+        realizedMarginPercent: 0,
+        predictedMarginPercent: 0,
+      })),
+    );
+    assert.ok(csv.includes(`"PED-1";"'=A""B"`), "nome não pode virar fórmula na planilha");
+    assert.ok(csv.includes(";1234,50;"));
+  }
+
   console.log("Testes das regras no código real passaram.");
 } finally {
   await server.close();
