@@ -386,6 +386,26 @@ try {
     "overdue",
   );
 
+  // Conta da negociação não nasce vencida, mesmo com a entrega para hoje ou já passada.
+  const approvedAt = new Date("2026-12-29T22:30:00");
+  const dueDays = (deliveryDate) =>
+    finance
+      .createPreOrderPayableTitlesFromSimulation({ ...sample, deliveryDate }, approvedAt)
+      .map((title) => {
+        assert.equal(title.status, "open", `${title.titleNumber} com entrega em ${deliveryDate}`);
+        return [title.kind, new Date(title.dueDate).toLocaleDateString("sv-SE")];
+      });
+  const goodsDue = (deliveryDate) => dueDays(deliveryDate)[0][1];
+  assert.equal(goodsDue("2026-12-29"), "2026-12-29", "entrega hoje vence hoje");
+  assert.equal(goodsDue("2026-12-30"), "2026-12-29", "entrega amanhã vence hoje");
+  assert.equal(goodsDue("2026-10-01"), "2026-12-29", "entrega passada vence hoje");
+  assert.equal(goodsDue("2027-01-10"), "2027-01-09", "entrega futura vence na véspera");
+  assert.equal(goodsDue(new Date("2027-01-10T23:00:00").toISOString()), "2027-01-09");
+  const commissionDue = (deliveryDate) =>
+    dueDays(deliveryDate).find(([kind]) => kind === "commission")[1];
+  assert.equal(commissionDue("2026-12-29"), "2027-01-28", "comissão segue 30 dias depois");
+  assert.equal(commissionDue("2026-10-01"), "2026-12-29");
+
   // A previsão de entrega continua no mesmo dia depois de salva como data e hora.
   const forecast = freight.createFreightFromSimulation({
     ...simulationsSeed[0],
